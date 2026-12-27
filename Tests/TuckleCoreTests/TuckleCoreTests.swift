@@ -99,8 +99,11 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(Approval(bash)?.folder, "/code/api")
         // Right-to-left override and zero-width space must be visible.
         XCTAssertEqual(request("Bash", #"{"command":"a\u202eb\u200bc"}"#)?.request, "a⟨U+202E⟩b⟨U+200B⟩c")
-        // Questions, plans and huge requests are only announced.
+        // Plans, malformed questions and huge requests are only announced.
         XCTAssertEqual(request("AskUserQuestion", "{}")?.command, .push)
+        let ask = request("AskUserQuestion", #"{"questions":[{"question":"DB?","header":"DB","options":[{"label":"A","description":"a"},{"label":"B"}],"multiSelect":false}]}"#)
+        XCTAssertEqual(ask?.command, .ask)
+        XCTAssertEqual(ask?.questions?.first?.options.map(\.label), ["A", "B"])
         XCTAssertEqual(request("ExitPlanMode", "{}")?.command, .push)
         let long = String(repeating: "x", count: 20_001)
         XCTAssertEqual(request("Bash", #"{"command":"\#(long)"}"#)?.command, .push)
@@ -113,6 +116,46 @@ final class TuckleCoreTests: XCTestCase {
             XCTAssertEqual(decision["behavior"] as? String, allow ? "allow" : "deny")
             XCTAssertNil(decision["updatedPermissions"])
         }
+    }
+
+    func testAnswersKeepTheOriginalInput() throws {
+        let hook = Data(#"{"tool_input":{"questions":[{"question":"DB?","header":"DB"}]}}"#.utf8)
+        let output = try XCTUnwrap(Approval.hookOutput(answers: ["DB?": "A"], to: hook))
+        let json = try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: [String: Any]]
+        let decision = try XCTUnwrap(json?["hookSpecificOutput"]?["decision"] as? [String: Any])
+        let input = try XCTUnwrap(decision["updatedInput"] as? [String: Any])
+        XCTAssertEqual(decision["behavior"] as? String, "allow")
+        XCTAssertEqual(input["answers"] as? [String: String], ["DB?": "A"])
+        XCTAssertEqual((input["questions"] as? [[String: String]])?.first?["header"], "DB")
+    }
+
+    func testStepsAndChanges() throws {
+        func step(_ tool: String, _ input: String) -> Step? {
+            messageForClaudeHook(Data(#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))?.step
+        }
+        XCTAssertEqual(step("Read", #"{"file_path":"/a/b.ts"}"#), Step(kind: .read, text: "b.ts"))
+        XCTAssertEqual(step("Bash", #"{"command":"npm test\nls"}"#), Step(kind: .run, text: "npm test"))
+        XCTAssertEqual(step("mcp__github__list_issues", "{}"), Step(kind: .other, text: "list issues"))
+        XCTAssertNil(step("AskUserQuestion", "{}"))
+        let change = try XCTUnwrap(step("Edit", #"{"file_path":"/a/b.ts","old_string":"a\nx\ny\nc","new_string":"a\nz\nc"}"#)?.change)
+        XCTAssertEqual([change.added, change.removed], [1, 2])
+        XCTAssertEqual(change.lines.map(\.text), ["x", "y", "z"])
+        XCTAssertEqual(change.lines.map(\.added), [false, false, true])
+        let long = Change(from: (1...9).map { "o\($0)" }.joined(separator: "\n"), to: (1...9).map { "n\($0)" }.joined(separator: "\n"))
+        XCTAssertEqual(long.lines.map(\.text), ["o1", "o2", "o3", "n1", "n2", "n3"])
+
+        var store = ActivityStore()
+        for name in ["1", "2", "3", "4"] { _ = store.push(Message(.push, step: Step(kind: .read, text: name)), now: start) }
+        XCTAssertEqual(store.activities[0].steps?.map(\.text), ["2", "3", "4"])
+    }
+
+    func testStopSummaryAndBackgroundWork() {
+        func stop(_ extra: String) -> Message? {
+            messageForClaudeHook(Data(#"{"session_id":"s","hook_event_name":"Stop",\#(extra)}"#.utf8))
+        }
+        XCTAssertEqual(stop(#""last_assistant_message":"\n## **All** [done](http://x) now\nmore""#)?.detail, "All done now")
+        XCTAssertEqual(stop(#""background_tasks":[]"#)?.state, .success)
+        XCTAssertEqual(stop(#""background_tasks":[{"id":"1"}]"#)?.state, .running)
     }
 
     func testOrigin() {

@@ -5,14 +5,16 @@ import SwiftUI
 
 @MainActor
 final class NotchModel: ObservableObject {
-    static let maxRows = 5
+    static let maxOthers = 4
     static let maxRecent = 3
-    static let rowHeight: CGFloat = 34
-    static let quietRowHeight: CGFloat = 26
-    static let mediaHeight: CGFloat = 54
-    static let overflowHeight: CGFloat = 20
-    static let dividerHeight: CGFloat = 13
+    static let openWidth: CGFloat = 430
+    static let margin: CGFloat = 10
     static let wing: CGFloat = 84
+
+    enum Decision {
+        case allow(Bool)
+        case answers([String: String])
+    }
 
     enum Presentation: Equatable {
         case closed
@@ -41,12 +43,17 @@ final class NotchModel: ObservableObject {
 
     let media = MediaHelper()
     private let nextEventReader = NextEventReader()
-    private var decisions: [Approval.ID: Bool] = [:]
+    /// Measured by the view once it knows what it shows.
+    @Published var contentHeight: CGFloat = 0
+    var rowFrames: [String: CGRect] = [:]
+    private var decisions: [Approval.ID: Decision] = [:]
     private var alertTask: Task<Void, Never>?
     private var pruneTimer: Timer?
 
     var activities: [Activity] { store.activities }
-    var visibleRows: [Activity] { Array(activities.prefix(Self.maxRows)) }
+    /// Everything but the one shown large.
+    var others: [Activity] { Array(activities.filter { $0.id != current?.id }.prefix(Self.maxOthers)) }
+    var hiddenCount: Int { max(0, activities.count - 1 - Self.maxOthers) }
     /// What the closed notch names: whatever needs you, otherwise whatever did something last.
     var current: Activity? {
         activities.first { $0.state == .waiting } ?? activities.max { $0.updatedAt < $1.updatedAt }
@@ -65,26 +72,14 @@ final class NotchModel: ObservableObject {
     var showsWings: Bool {
         fullScreen ? activities.contains { $0.state == .waiting } : !activities.isEmpty
     }
-    /// The same closed and open, so the notch only ever moves down.
     var width: CGFloat { notch.width + 2 * Self.wing }
 
     /// Size of the black shape. The window itself never resizes.
     var size: CGSize {
-        switch presentation {
-        case .closed:
+        guard presentation != .closed else {
             return CGSize(width: showsWings ? width : notch.width, height: notch.height)
-        case .alert:
-            return CGSize(width: width, height: notch.height + Self.rowHeight + 6)
-        case let .approval(approval):
-            return CGSize(width: width, height: notch.height + ApprovalCard.height(for: approval, width: width))
-        case .home:
-            var height = CGFloat(max(1, visibleRows.count)) * Self.rowHeight
-            if !recent.isEmpty { height += Self.dividerHeight + CGFloat(recent.count) * Self.quietRowHeight }
-            if nextEvent != nil { height += Self.dividerHeight + Self.quietRowHeight }
-            if nowPlaying != nil { height += Self.mediaHeight }
-            if activities.count > Self.maxRows { height += Self.overflowHeight }
-            return CGSize(width: width, height: notch.height + height + 8)
         }
+        return CGSize(width: Self.openWidth, height: notch.height + contentHeight)
     }
 
     func handle(_ message: Message) -> Reply {
@@ -120,19 +115,16 @@ final class NotchModel: ObservableObject {
         return approval.id
     }
 
-    /// `y` is the pointer's distance from the top of the notch, or nil when it is elsewhere.
-    func point(at y: CGFloat?) {
+    /// `point` is measured from the top left of the open notch, or nil when the pointer is elsewhere.
+    func point(at point: CGPoint?) {
         var id: String?
-        if let y, presentation == .home {
-            let row = Int(((y - notch.height - (nowPlaying == nil ? 0 : Self.mediaHeight)) / Self.rowHeight).rounded(.down))
-            if visibleRows.indices.contains(row) { id = visibleRows[row].id }
-        }
+        if let point, presentation == .home { id = rowFrames.first { $0.value.contains(point) }?.key }
         if id != pointedID { pointedID = id }
     }
 
-    func decide(_ approval: Approval, allow: Bool) { decisions[approval.id] = allow }
+    func decide(_ approval: Approval, _ decision: Decision) { decisions[approval.id] = decision }
 
-    func decision(for id: Approval.ID) -> Bool? { decisions[id] }
+    func decision(for id: Approval.ID) -> Decision? { decisions[id] }
 
     /// Called once a request is answered, here or in Claude.
     func endAsk(_ id: Approval.ID) {
@@ -229,7 +221,7 @@ final class NotchModel: ObservableObject {
 @MainActor
 final class NotchApp {
     private static var shared: NotchApp?
-    private static let windowSize = CGSize(width: 480, height: 500)
+    private static let windowSize = CGSize(width: 480, height: 620)
 
     private let model = NotchModel()
     private let panel: NSPanel
@@ -249,13 +241,17 @@ final class NotchApp {
             guard message.command == .ask else { return onMain { model.handle(message) } }
             guard let id = onMain({ model.ask(message) }) else { return Reply() }
             // Claude Code ends the hook when you answer there, which closes the connection.
-            var decision: Bool?
+            var decision: NotchModel.Decision?
             while decision == nil, isConnected() {
                 usleep(100_000)
                 decision = onMain { model.decision(for: id) }
             }
             onMain { model.endAsk(id) }
-            return Reply(allow: decision)
+            switch decision {
+            case let .allow(allow): return Reply(allow: allow)
+            case let .answers(answers): return Reply(answers: answers)
+            case nil: return Reply()
+            }
         }
         model.applySettings()
         notchApp.menuBar = MenuBar { model.applySettings() }
@@ -356,7 +352,8 @@ final class NotchApp {
         var shape = shapeFrame
         shape.size.height += 1 // the pointer can sit exactly on the screen edge
         let inside = shape.contains(NSEvent.mouseLocation)
-        model.point(at: inside ? panel.frame.maxY - NSEvent.mouseLocation.y : nil)
+        let mouse = NSEvent.mouseLocation
+        model.point(at: inside ? CGPoint(x: mouse.x - shape.minX, y: panel.frame.maxY - mouse.y) : nil)
         guard inside != model.hovering else { return }
         // Wait a moment before opening, so passing over the notch on the way to a menu does nothing.
         if inside, model.presentation == .closed, !dwelled {

@@ -14,13 +14,15 @@ do {
         try MainActor.assumeIsolated { try NotchApp.start() }
     case .hook:
         // Hooks must never block or fail a Claude session, so errors are ignored.
-        if var message = messageForClaudeHook(FileHandle.standardInput.readDataToEndOfFile(),
+        let input = FileHandle.standardInput.readDataToEndOfFile()
+        if var message = messageForClaudeHook(input,
                                                  claudePID: ProcessInfo.processInfo.environment["CLAUDE_PID"].flatMap(Int32.init)) {
             message.setOrigin()
             // Only an explicit click produces output. Anything else leaves it to Claude's own prompt,
             // which stays usable the whole time.
             let reply = try? TuckleSocket.send(message, timeout: message.command == .ask ? 600 : 1)
             if let allow = reply?.allow { print(Approval.hookOutput(allow: allow)) }
+            if let answers = reply?.answers, let output = Approval.hookOutput(answers: answers, to: input) { print(output) }
         }
     case let .run(title, command):
         exit(runCommand(title: title, command: command))

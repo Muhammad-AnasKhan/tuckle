@@ -88,15 +88,6 @@ extension Activity {
 
     /// The icon already says Claude, so only the project is left to say.
     var name: String { isClaude ? title.replacingOccurrences(of: "Claude · ", with: "") : title }
-
-    /// Only said when it adds something the icon and dot don't.
-    var note: String? {
-        switch state {
-        case .running, .success: nil
-        case .waiting: "Needs you"
-        case .error: detail
-        }
-    }
 }
 
 struct Bar: View {

@@ -9,15 +9,16 @@ struct NotchView: View {
         let visible = model.showsWings || open
         // No flare when hidden, so the shape sits exactly behind the real notch.
         let ear: CGFloat = open ? 8 : visible ? 5 : 0
-        let radius: CGFloat = open ? 18 : 10
+        let radius: CGFloat = open ? 24 : 10
         VStack(spacing: 0) {
             status
-                .frame(width: model.width, height: model.notch.height)
-                .opacity(visible ? 1 : 0)
+                .frame(width: open ? NotchModel.openWidth : model.width, height: model.notch.height)
+                .opacity(visible && !open ? 1 : 0) // the open notch says the same, only better
             content
         }
         // Laid out at its final size and revealed by the shape, so nothing moves while it opens.
         .fixedSize()
+        .coordinateSpace(name: "notch")
         .frame(width: model.size.width, height: model.size.height, alignment: .top)
         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius))
         .background {
@@ -65,49 +66,70 @@ struct NotchView: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch model.presentation {
-        case .closed:
-            EmptyView()
-        case let .alert(activity):
-            row(activity)
-                .padding(.horizontal, 5)
-                .frame(width: model.width)
-                .transition(.opacity)
-        case let .approval(approval):
-            ApprovalCard(approval: approval, width: model.width, othersWaiting: model.approvals.count - 1,
-                         decide: { model.decide(approval, allow: $0) },
+        if model.presentation != .closed {
+            Group {
+                switch model.presentation {
+                case .closed: EmptyView()
+                case let .alert(activity): AlertCard(activity: activity)
+                case let .approval(approval): request(approval).id(approval.id)
+                case .home: home
+                }
+            }
+            .padding(.horizontal, NotchModel.margin)
+            .padding(.bottom, NotchModel.margin)
+            .frame(width: NotchModel.openWidth)
+            .background(GeometryReader { area in
+                Color.clear.preference(key: ContentHeight.self, value: area.size.height)
+            })
+            .onPreferenceChange(ContentHeight.self) { height in
+                if height > 0, height != model.contentHeight { model.contentHeight = height }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private func request(_ approval: Approval) -> some View {
+        if approval.questions.isEmpty {
+            ApprovalCard(approval: approval, width: NotchModel.openWidth - 2 * NotchModel.margin - 24,
+                         othersWaiting: model.approvals.count - 1,
+                         decide: { model.decide(approval, .allow($0)) }, open: { model.openSession(of: approval) })
+        } else {
+            QuestionCard(approval: approval, answer: { model.decide(approval, .answers($0)) },
                          open: { model.openSession(of: approval) })
-                .frame(width: model.width)
-                .id(approval.id)
-                .transition(.opacity)
-        case .home:
-            home.padding(.horizontal, 5).frame(width: model.width).transition(.opacity)
         }
     }
 
     private var home: some View {
         VStack(spacing: 0) {
+            if let hero = model.current {
+                HeroCard(activity: hero, hovering: model.pointedID == hero.id, open: { model.open(hero) },
+                         dismiss: { model.dismiss(hero.id) })
+                    .modifier(ReportsFrame(id: hero.id))
+            } else {
+                HStack(spacing: 14) {
+                    Turtle(mood: .asleep)
+                    Text("All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .modifier(Glow(color: nil))
+            }
+            if !model.others.isEmpty {
+                VStack(spacing: 0) { ForEach(model.others, content: row) }.padding(.top, 4)
+            }
+            if model.hiddenCount > 0 {
+                Text("\(model.hiddenCount) more").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)).frame(height: 20)
+            }
             if let track = model.nowPlaying {
-                MediaRow(track: track, send: model.media.send).frame(height: NotchModel.mediaHeight)
-            }
-            if model.activities.isEmpty {
-                Text("Nothing running").font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .frame(height: NotchModel.rowHeight)
-            }
-            ForEach(model.visibleRows, content: row)
-            if model.activities.count > NotchModel.maxRows {
-                Text("\(model.activities.count - NotchModel.maxRows) more")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .frame(height: NotchModel.overflowHeight)
+                MediaRow(track: track, send: model.media.send).frame(height: 54)
+                    .modifier(Glow(color: nil))
+                    .padding(.top, 6)
             }
             if !model.recent.isEmpty {
-                divider
+                if !model.others.isEmpty { divider } else { Color.clear.frame(height: 6) }
                 ForEach(model.recent) { activity in
                     Button { model.open(activity) } label: {
-                        QuietRow(title: activity.name, detail: activity.note,
+                        QuietRow(title: activity.name, detail: activity.detail,
                                  time: { ago($0.timeIntervalSince(activity.finishedAt ?? $0)) }) {
                             SourceIcon(activity: activity, size: 15).opacity(0.8)
                         }
@@ -122,18 +144,20 @@ struct NotchView: View {
                 }
             }
         }
+        .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
     }
 
     private var divider: some View {
         Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
             .padding(.horizontal, 10)
-            .frame(height: NotchModel.dividerHeight)
+            .frame(height: 13)
     }
 
     private func row(_ activity: Activity) -> some View {
         ActivityRow(activity: activity, hovering: model.pointedID == activity.id, open: { model.open(activity) },
                     dismiss: { model.dismiss(activity.id) })
-            .frame(height: NotchModel.rowHeight)
+            .frame(height: 34)
+            .modifier(ReportsFrame(id: activity.id))
     }
 }
 
@@ -157,7 +181,7 @@ private struct QuietRow<Icon: View>: View {
         .lineLimit(1)
         .truncationMode(.middle)
         .padding(.horizontal, 10)
-        .frame(height: NotchModel.quietRowHeight)
+        .frame(height: 26)
         .contentShape(Rectangle())
     }
 }
@@ -176,22 +200,7 @@ private struct ActivityRow: View {
                 .buttonStyle(.plain)
                 .allowsHitTesting(canOpen) // not .disabled, which would dim the row
                 .accessibilityHint(canOpen ? "Goes to where this is running" : "")
-            // The time gives way to a dismiss button under the pointer.
-            ZStack(alignment: .trailing) {
-                elapsed
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.45))
-                    .opacity(hovering ? 0 : 1)
-                Button(action: dismiss) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white.opacity(0.7))
-                .opacity(hovering ? 1 : 0)
-                .accessibilityLabel("Dismiss \(activity.title)")
-            }
-            .frame(minWidth: 40, alignment: .trailing)
+            TimeOrDismiss(activity: activity, hovering: hovering, dismiss: dismiss)
         }
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
@@ -203,23 +212,13 @@ private struct ActivityRow: View {
             SourceIcon(activity: activity, size: 18)
             Text(activity.name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
                 .layoutPriority(1)
-            if let note = activity.note {
-                Text(note).font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
+            if let doing = activity.state == .running ? activity.steps?.last?.label : activity.detail {
+                Text(doing).font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
             }
             Spacer(minLength: 0)
         }
         .lineLimit(1)
         .truncationMode(.middle)
-    }
-
-    private var elapsed: Text {
-        if let progress = activity.progress {
-            return Text(progress, format: .percent.precision(.fractionLength(0)))
-        }
-        if let finished = activity.finishedAt {
-            return Text(clock(finished.timeIntervalSince(activity.startedAt)))
-        }
-        return Text(activity.startedAt, style: .timer)
     }
 }
 
@@ -264,13 +263,6 @@ private struct MediaRow: View {
     }
 }
 
-/// 75 becomes 1:15, and 3675 becomes 1:01:15.
-private func clock(_ seconds: Double) -> String {
-    let total = Int(max(0, seconds).rounded())
-    let tail = String(format: "%02d", total % 60)
-    return total < 3600 ? "\(total / 60):\(tail)" : String(format: "%d:%02d:", total / 3600, total / 60 % 60) + tail
-}
-
 private func ago(_ seconds: Double) -> String {
     seconds < 60 ? "just now" : span(seconds - 59) + " ago" // whole minutes that have passed
 }
@@ -280,4 +272,49 @@ private func span(_ seconds: Double) -> String {
     let minutes = max(1, Int((seconds / 60).rounded(.up)))
     if minutes < 60 { return "\(minutes) min" }
     return minutes < 1440 ? "\(minutes / 60) h" : "\(minutes / 1440) d"
+}
+
+private struct AlertCard: View {
+    let activity: Activity
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Turtle(mood: activity.state.mood, width: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    SourceIcon(activity: activity, size: 14)
+                    Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                }
+                if let detail = activity.detail {
+                    Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .modifier(Glow(color: activity.state.glow))
+    }
+}
+
+private struct ContentHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Where each row is, so the model can tell which one the pointer is on.
+private struct RowFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
+private struct ReportsFrame: ViewModifier {
+    let id: String
+
+    func body(content: Content) -> some View {
+        content.background(GeometryReader { area in
+            Color.clear.preference(key: RowFrames.self, value: [id: area.frame(in: .named("notch"))])
+        })
+    }
 }

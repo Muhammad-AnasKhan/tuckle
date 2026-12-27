@@ -1,6 +1,6 @@
 import Foundation
 
-/// A Claude Code permission request that can be answered from the notch.
+/// Something Claude Code is waiting on that can be answered from the notch.
 public struct Approval: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public var activityID: String
@@ -8,6 +8,8 @@ public struct Approval: Identifiable, Equatable, Sendable {
     public var tool: String
     public var folder: String?
     public var request: String
+    /// Empty for a permission request.
+    public var questions: [Question]
 
     public init?(_ message: Message) {
         guard message.command == .ask, let id = message.id, let tool = message.tool, let request = message.request
@@ -17,6 +19,17 @@ public struct Approval: Identifiable, Equatable, Sendable {
         self.tool = tool
         folder = message.folder
         self.request = request
+        questions = message.questions ?? []
+    }
+
+    /// The same for questions. Claude Code wants the original input back with the answers added.
+    public static func hookOutput(answers: [String: String], to hookInput: Data) -> String? {
+        guard let event = try? JSONSerialization.jsonObject(with: hookInput) as? [String: Any],
+              var input = event["tool_input"] as? [String: Any] else { return nil }
+        input["answers"] = answers
+        let output = ["hookSpecificOutput": ["hookEventName": "PermissionRequest",
+                                             "decision": ["behavior": "allow", "updatedInput": input]] as [String: Any]]
+        return (try? JSONSerialization.data(withJSONObject: output)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// What the hook prints for Claude Code. Never includes a rule that would allow later requests.

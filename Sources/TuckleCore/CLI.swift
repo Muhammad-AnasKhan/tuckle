@@ -106,23 +106,46 @@ public func messageForClaudeHook(_ json: Data, claudePID: Int32? = nil) -> Messa
         let message: String?
         let notification_type: String?
         let error: String?
+        let tool_name: String?
+        let last_assistant_message: String?
+        let background_tasks: [Ignored]?
+        struct Ignored: Decodable {}
     }
     guard let event = try? JSONDecoder().decode(Event.self, from: json) else { return nil }
+    let toolInput = ((try? JSONSerialization.jsonObject(with: json)) as? [String: Any])?["tool_input"] as? [String: Any] ?? [:]
     let project = event.cwd.map { ($0 as NSString).lastPathComponent } ?? "session"
     var message = Message(.push, id: "claude-\(event.session_id)", title: "Claude · \(project)", pid: claudePID)
     switch event.hook_event_name {
     case "UserPromptSubmit", "PostToolUse":
         message.state = .running
         message.detail = "Working"
+    case "PreToolUse":
+        // A question or plan is about to be shown to you, so it isn't work.
+        guard let tool = event.tool_name, !["AskUserQuestion", "ExitPlanMode"].contains(tool) else { return nil }
+        message.state = .running
+        message.detail = "Working"
+        message.step = Step(tool: tool, input: toolInput)
     case "PermissionRequest":
         message.state = .waiting
-        guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let tool = object["tool_name"] as? String,
-              let input = object["tool_input"] as? [String: Any] else { return nil }
+        guard let tool = event.tool_name else { return nil }
         message.detail = "Wants to use \(tool)"
-        // These need an answer typed into Claude, not a yes or no.
-        if ["AskUserQuestion", "ExitPlanMode"].contains(tool) { break }
-        let request = describeToolInput(input)
+        // A plan needs proper reading, so it is only announced.
+        if tool == "ExitPlanMode" {
+            message.detail = "Plan ready to review"
+            break
+        }
+        if tool == "AskUserQuestion" {
+            message.detail = "Has a question"
+            guard let data = try? JSONSerialization.data(withJSONObject: toolInput["questions"] ?? []),
+                  let questions = try? JSONDecoder().decode([Question].self, from: data),
+                  !questions.isEmpty, questions.allSatisfy({ !$0.options.isEmpty }) else { break }
+            message.command = .ask
+            message.tool = tool
+            message.request = ""
+            message.questions = questions
+            break
+        }
+        let request = describeToolInput(toolInput)
         // Too long to review in the notch, so only point you back to Claude.
         if request.count > 20_000 { break }
         message.command = .ask
@@ -135,8 +158,14 @@ public func messageForClaudeHook(_ json: Data, claudePID: Int32? = nil) -> Messa
         message.state = .waiting
         message.detail = event.message ?? "Needs your input"
     case "Stop":
+        // With work still going in the background, Claude is only pausing.
+        if let tasks = event.background_tasks, !tasks.isEmpty {
+            message.state = .running
+            message.detail = "Working in the background"
+            break
+        }
         message.state = .success
-        message.detail = "Finished"
+        message.detail = event.last_assistant_message.flatMap(summary) ?? "Finished"
     case "StopFailure":
         message.state = .error
         message.detail = (event.error ?? "failed").replacingOccurrences(of: "_", with: " ")

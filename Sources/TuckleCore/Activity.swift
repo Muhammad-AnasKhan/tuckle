@@ -35,10 +35,15 @@ public struct Message: Codable, Equatable, Sendable {
     public var tool: String?
     public var folder: String?
     public var request: String?
+    /// For `ask`: questions to answer instead of a yes or no.
+    public var questions: [Question]?
+    /// Something the activity just started doing.
+    public var step: Step?
 
     public init(_ command: Command, id: String? = nil, title: String? = nil, detail: String? = nil,
                 progress: Double? = nil, state: ActivityState? = nil, ttl: Double? = nil, pid: Int32? = nil,
-                url: String? = nil, app: String? = nil) {
+                url: String? = nil, app: String? = nil, step: Step? = nil) {
+        self.step = step
         self.command = command
         self.id = id
         self.title = title
@@ -57,8 +62,11 @@ public struct Reply: Codable, Sendable {
     public var activities: [Activity]?
     /// Your answer to `ask`. Missing means you didn't answer, so Claude's own prompt decides.
     public var allow: Bool?
+    /// Your answers to `ask`, by question.
+    public var answers: [String: String]?
 
-    public init(error: String? = nil, activities: [Activity]? = nil, allow: Bool? = nil) {
+    public init(error: String? = nil, activities: [Activity]? = nil, allow: Bool? = nil, answers: [String: String]? = nil) {
+        self.answers = answers
         self.allow = allow
         self.error = error
         self.activities = activities
@@ -78,6 +86,8 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
     public var pid: Int32?
     public var url: String?
     public var app: String?
+    /// The latest few, oldest first.
+    public var steps: [Step]?
 }
 
 public struct ActivityStore {
@@ -95,7 +105,10 @@ public struct ActivityStore {
         let state = message.state ?? activity.state
 
         // Going back to work after finishing is a new run, so the clock restarts.
-        if state == .running, activity.finishedAt != nil { activity.startedAt = now }
+        if state == .running, activity.finishedAt != nil {
+            activity.startedAt = now
+            activity.steps = nil
+        }
         if state != activity.state { activity.progress = nil }
 
         activity.state = state
@@ -103,6 +116,7 @@ public struct ActivityStore {
         activity.detail = message.detail ?? activity.detail
         if let progress = message.progress { activity.progress = min(max(progress, 0), 1) }
         activity.updatedAt = now
+        if let step = message.step { activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3)) }
         activity.url = message.url ?? activity.url
         activity.app = message.app ?? activity.app
 
