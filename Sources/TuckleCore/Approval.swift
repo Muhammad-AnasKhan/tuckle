@@ -6,6 +6,7 @@ public struct Approval: Identifiable, Equatable, Sendable {
     public var activityID: String
     public var title: String
     public var tool: String
+    public var project: String?
     public var folder: String?
     public var request: String
     /// Empty for a permission request.
@@ -18,6 +19,7 @@ public struct Approval: Identifiable, Equatable, Sendable {
         title = message.title ?? id
         self.tool = tool
         folder = message.folder
+        project = message.project
         self.request = request
         questions = message.questions ?? []
     }

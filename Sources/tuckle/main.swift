@@ -6,17 +6,31 @@ func fail(_ message: String, code: Int32 = 1) -> Never {
     exit(code)
 }
 
+/// The nearest parent process with this name, so a session that dies is noticed.
+func ancestor(named name: String) -> Int32? {
+    var pid = getppid()
+    while pid > 1 {
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        proc_pidpath(pid, &path, UInt32(path.count))
+        if String(cString: path).split(separator: "/").suffix(1).first?.hasPrefix(name) == true { return pid }
+        pid = Int32(info.pbi_ppid)
+    }
+    return nil
+}
+
 do {
     switch try CLICommand.parse(Array(CommandLine.arguments.dropFirst())) {
     case .help:
         print(CLICommand.usage)
     case .app:
         try MainActor.assumeIsolated { try NotchApp.start() }
-    case .hook:
-        // Hooks must never block or fail a Claude session, so errors are ignored.
+    case let .hook(agent):
+        // Hooks must never block or fail a session, so errors are ignored.
         let input = FileHandle.standardInput.readDataToEndOfFile()
-        if var message = messageForClaudeHook(input,
-                                                 claudePID: ProcessInfo.processInfo.environment["CLAUDE_PID"].flatMap(Int32.init)) {
+        if var message = messageForHook(input, from: agent, agentPID: ProcessInfo.processInfo.environment["CLAUDE_PID"].flatMap(Int32.init) ?? ancestor(named: agent.rawValue),
+                                           projectFolder: ProcessInfo.processInfo.environment["CLAUDE_PROJECT_DIR"]) {
             message.setOrigin()
             // Only an explicit click produces output. Anything else leaves it to Claude's own prompt,
             // which stays usable the whole time.
@@ -24,6 +38,23 @@ do {
             if let allow = reply?.allow { print(Approval.hookOutput(allow: allow)) }
             if let answers = reply?.answers, let output = Approval.hookOutput(answers: answers, to: input) { print(output) }
         }
+    case let .setup(agents, install):
+        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { fail("can't find itself") }
+        for agent in agents {
+            let folder = NSHomeDirectory() + "/" + (agent.hooksFile as NSString).deletingLastPathComponent
+            guard FileManager.default.fileExists(atPath: folder) else {
+                print("\(agent.name): not on this Mac, skipped")
+                continue
+            }
+            let changed = try HookSetup.run(for: agent, executable: executable, install: install)
+            print("\(agent.name): " + (install ? (changed ? "connected" : "already connected") : (changed ? "disconnected" : "wasn't connected")))
+            if install, changed, agent == .codex { print("  Codex asks you to trust new hooks: run /hooks in Codex and approve Tuckle's.") }
+        }
+        if install {
+            print("\nTo show long terminal commands too, add this to ~/.zshrc:\n  eval \"$(tuckle shell)\"")
+        }
+    case .shell:
+        print(shellIntegration(executable: Bundle.main.executableURL?.path ?? "tuckle"))
     case let .run(title, command):
         exit(runCommand(title: title, command: command))
     case let .login(on):

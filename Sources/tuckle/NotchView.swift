@@ -129,7 +129,7 @@ struct NotchView: View {
                 if !model.others.isEmpty { divider } else { Color.clear.frame(height: 6) }
                 ForEach(model.recent) { activity in
                     Button { model.open(activity) } label: {
-                        QuietRow(title: activity.name, detail: activity.detail,
+                        QuietRow(title: activity.name, detail: activity.agent == nil ? activity.subject ?? activity.detail : activity.detail,
                                  time: { ago($0.timeIntervalSince(activity.finishedAt ?? $0)) }) {
                             SourceIcon(activity: activity, size: 15).opacity(0.8)
                         }
@@ -212,7 +212,8 @@ private struct ActivityRow: View {
             SourceIcon(activity: activity, size: 18)
             Text(activity.name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
                 .layoutPriority(1)
-            if let doing = activity.state == .running ? activity.steps?.last?.label : activity.detail {
+            if let doing = activity.state == .running ? activity.subject ?? activity.steps?.last?.label
+                : [activity.subject, activity.detail].compactMap({ $0 }).first {
                 Text(doing).font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
             }
             Spacer(minLength: 0)
@@ -285,7 +286,8 @@ private struct AlertCard: View {
                     SourceIcon(activity: activity, size: 14)
                     Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                 }
-                if let detail = activity.detail {
+                if let detail = activity.agent != nil ? activity.detail
+                    : [activity.subject, activity.detail].compactMap({ $0 }).joined(separator: " · ") {
                     Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
                 }
             }

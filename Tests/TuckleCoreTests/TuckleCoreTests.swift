@@ -73,7 +73,7 @@ final class TuckleCoreTests: XCTestCase {
     func testClaudeHook() {
         func event(_ name: String) -> Message? {
             let json = #"{"session_id":"s","cwd":"/code/api","hook_event_name":"\#(name)","message":"May I?"}"#
-            return messageForClaudeHook(Data(json.utf8))
+            return messageForHook(Data(json.utf8))
         }
         XCTAssertEqual(event("Notification")?.state, .waiting)
         XCTAssertEqual(event("Notification")?.detail, "May I?")
@@ -82,16 +82,16 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(event("Interrupt"), Message(.clear, id: "claude-s"))
         XCTAssertEqual(event("StopFailure")?.state, .error)
         let idle = #"{"session_id":"s","hook_event_name":"Notification","notification_type":"idle_prompt"}"#
-        XCTAssertNil(messageForClaudeHook(Data(idle.utf8)))
+        XCTAssertNil(messageForHook(Data(idle.utf8)))
         let asking = #"{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt"}"#
-        XCTAssertEqual(messageForClaudeHook(Data(asking.utf8), claudePID: 7)?.pid, 7)
+        XCTAssertEqual(messageForHook(Data(asking.utf8), agentPID: 7)?.pid, 7)
         XCTAssertNil(event("PreCompact"))
-        XCTAssertNil(messageForClaudeHook(Data("nope".utf8)))
+        XCTAssertNil(messageForHook(Data("nope".utf8)))
     }
 
     func testPermissionRequest() throws {
         func request(_ tool: String, _ input: String) -> Message? {
-            messageForClaudeHook(Data(#"{"session_id":"s","cwd":"/code/api","hook_event_name":"PermissionRequest","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))
+            messageForHook(Data(#"{"session_id":"s","cwd":"/code/api","hook_event_name":"PermissionRequest","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))
         }
         let bash = try XCTUnwrap(request("Bash", #"{"description":"Clean","command":"rm -rf a\nls","run_in_background":true}"#))
         XCTAssertEqual(bash.command, .ask)
@@ -131,7 +131,7 @@ final class TuckleCoreTests: XCTestCase {
 
     func testStepsAndChanges() throws {
         func step(_ tool: String, _ input: String) -> Step? {
-            messageForClaudeHook(Data(#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))?.step
+            messageForHook(Data(#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))?.step
         }
         XCTAssertEqual(step("Read", #"{"file_path":"/a/b.ts"}"#), Step(kind: .read, text: "b.ts"))
         XCTAssertEqual(step("Bash", #"{"command":"npm test\nls"}"#), Step(kind: .run, text: "npm test"))
@@ -151,11 +151,87 @@ final class TuckleCoreTests: XCTestCase {
 
     func testStopSummaryAndBackgroundWork() {
         func stop(_ extra: String) -> Message? {
-            messageForClaudeHook(Data(#"{"session_id":"s","hook_event_name":"Stop",\#(extra)}"#.utf8))
+            messageForHook(Data(#"{"session_id":"s","hook_event_name":"Stop",\#(extra)}"#.utf8))
         }
         XCTAssertEqual(stop(#""last_assistant_message":"\n## **All** [done](http://x) now\nmore""#)?.detail, "All done now")
         XCTAssertEqual(stop(#""background_tasks":[]"#)?.state, .success)
         XCTAssertEqual(stop(#""background_tasks":[{"id":"1"}]"#)?.state, .running)
+    }
+
+    func testLateEventsDontReviveASession() {
+        func hook(_ rest: String) -> Message { messageForHook(Data(#"{"session_id":"s","cwd":"/x/shop",\#(rest)}"#.utf8))! }
+        var store = ActivityStore()
+        _ = store.push(hook(#""hook_event_name":"UserPromptSubmit","prompt":"Fix the **bug**\nplease""#), now: start)
+        XCTAssertEqual(store.activities[0].topic, "Fix the bug")
+        _ = store.push(hook(#""hook_event_name":"UserPromptSubmit","prompt":"<system>hi""#), now: start)
+        XCTAssertEqual(store.activities[0].topic, "Fix the bug")
+        _ = store.push(hook(#""hook_event_name":"Stop""#), now: start + 1)
+        _ = store.push(hook(#""hook_event_name":"PostToolUse","tool_name":"Read""#), now: start + 2)
+        _ = store.push(hook(#""hook_event_name":"PreToolUse","tool_name":"Read","agent_id":"a""#), now: start + 2)
+        XCTAssertEqual(store.activities[0].state, .success)
+        store.clear(id: nil)
+        _ = store.push(hook(#""hook_event_name":"PostToolUse","tool_name":"Read""#), now: start + 3)
+        XCTAssertTrue(store.activities.isEmpty)
+    }
+
+    func testCodex() throws {
+        let patch = "*** Begin Patch\\n*** Update File: src/a.ts\\n@@\\n-old\\n+new\\n+more\\n*** Add File: b.ts\\n*** End Patch"
+        let json = #"{"session_id":"s","cwd":"/x/shop","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"\#(patch)"}}"#
+        let message = try XCTUnwrap(messageForHook(Data(json.utf8), from: .codex))
+        XCTAssertEqual(message.id, "codex-s")
+        XCTAssertEqual(message.title, "Codex · shop")
+        XCTAssertEqual(message.step?.text, "a.ts and 1 more")
+        XCTAssertEqual(message.step?.change.map { [$0.added, $0.removed] }, [2, 1])
+        XCTAssertEqual(try CLICommand.parse(["hook", "codex"]), .hook(.codex))
+    }
+
+    func testSetupKeepsOtherHooksAndCanBeUndone() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("tuckle-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".claude/settings.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = #"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"},{"type":"command","command":"/old/tuckle hook"}]}]}}"#
+        try Data(original.utf8).write(to: file)
+        func read() throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]) }
+        func commands(_ event: String) throws -> [String] {
+            let groups = (try read()["hooks"] as? [String: Any])?[event] as? [[String: Any]] ?? []
+            return groups.flatMap { ($0["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String } }
+        }
+        XCTAssertTrue(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
+        XCTAssertEqual(try commands("Stop"), ["mine", "'/a b/tuckle' hook"])
+        XCTAssertEqual(try commands("PermissionRequest"), ["'/a b/tuckle' hook"])
+        XCTAssertEqual(try read()["theme"] as? String, "dark")
+        XCTAssertFalse(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
+        XCTAssertTrue(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: false, home: home))
+        XCTAssertEqual(try commands("Stop"), ["mine"])
+        XCTAssertEqual((try read()["hooks"] as? [String: Any])?.count, 1)
+
+        try Data("{ // comment".utf8).write(to: file)
+        XCTAssertThrowsError(try HookSetup.run(for: .claude, executable: "/tuckle", install: true, home: home))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{ // comment")
+    }
+
+    func testProjectName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("projects-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["shop/.git", "shop/src/cart", "shop-fix/src", "plain/inner"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try Data("gitdir: \(root.path)/shop/.git/worktrees/shop-fix\n".utf8).write(to: root.appendingPathComponent("shop-fix/.git"))
+        func name(_ folder: String) -> String { projectName(for: root.appendingPathComponent(folder).path) }
+        XCTAssertEqual(name("shop/src/cart"), "shop")
+        XCTAssertEqual(name("shop-fix/src"), "shop")
+        XCTAssertEqual(name("plain/inner"), "inner")
+        XCTAssertEqual(projectName(for: NSHomeDirectory()), "Home")
+
+        func session(in folder: String, startedIn start: String) -> String? {
+            let cwd = root.appendingPathComponent(folder).path
+            let event = Data(#"{"session_id":"s","cwd":"\#(cwd)","hook_event_name":"UserPromptSubmit"}"#.utf8)
+            return messageForHook(event, projectFolder: root.appendingPathComponent(start).path)?.project
+        }
+        XCTAssertEqual(session(in: "plain/inner", startedIn: "plain"), "plain")
+        XCTAssertEqual(session(in: "shop/src", startedIn: "plain"), "shop") // moved to another project
+        XCTAssertEqual(session(in: "plain", startedIn: "shop"), "plain")
     }
 
     func testOrigin() {

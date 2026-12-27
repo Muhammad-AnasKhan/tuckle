@@ -39,10 +39,18 @@ public struct Message: Codable, Equatable, Sendable {
     public var questions: [Question]?
     /// Something the activity just started doing.
     public var step: Step?
+    /// The project this belongs to. It is what you see first, everywhere.
+    public var project: String?
+    /// What you asked for, to tell sessions in the same project apart.
+    public var topic: String?
+    /// Only an update: ignored when the activity is over or was dismissed.
+    public var continues: Bool?
+    public var startedAt: Date?
 
     public init(_ command: Command, id: String? = nil, title: String? = nil, detail: String? = nil,
                 progress: Double? = nil, state: ActivityState? = nil, ttl: Double? = nil, pid: Int32? = nil,
-                url: String? = nil, app: String? = nil, step: Step? = nil) {
+                url: String? = nil, app: String? = nil, step: Step? = nil, project: String? = nil) {
+        self.project = project
         self.step = step
         self.command = command
         self.id = id
@@ -88,6 +96,8 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
     public var app: String?
     /// The latest few, oldest first.
     public var steps: [Step]?
+    public var topic: String?
+    public var project: String?
 }
 
 public struct ActivityStore {
@@ -101,6 +111,7 @@ public struct ActivityStore {
     public mutating func push(_ message: Message, now: Date = Date()) -> Bool {
         let id = message.id ?? "default"
         let existing = activities.first { $0.id == id }
+        if message.continues == true, existing == nil || existing?.finishedAt != nil { return false }
         var activity = existing ?? Activity(id: id, title: id, state: .running, startedAt: now, updatedAt: now)
         let state = message.state ?? activity.state
 
@@ -116,6 +127,9 @@ public struct ActivityStore {
         activity.detail = message.detail ?? activity.detail
         if let progress = message.progress { activity.progress = min(max(progress, 0), 1) }
         activity.updatedAt = now
+        activity.topic = message.topic ?? activity.topic
+        activity.project = message.project ?? activity.project
+        activity.startedAt = message.startedAt ?? activity.startedAt
         if let step = message.step { activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3)) }
         activity.url = message.url ?? activity.url
         activity.app = message.app ?? activity.app

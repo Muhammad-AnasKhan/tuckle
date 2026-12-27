@@ -7,7 +7,7 @@ private var childPID: pid_t = 0
 func runCommand(title: String?, command: [String]) -> Int32 {
     let id = "run-\(getpid())"
     let title = title ?? command.joined(separator: " ")
-    let folder = (FileManager.default.currentDirectoryPath as NSString).lastPathComponent
+    let project = projectName(for: FileManager.default.currentDirectoryPath)
 
     // posix_spawn rather than Foundation.Process, so the child stays in the terminal's
     // foreground process group and interactive commands keep working.
@@ -34,7 +34,7 @@ func runCommand(title: String?, command: [String]) -> Int32 {
         signal(number) { kill(childPID, $0) }
     }
 
-    var started = Message(.push, id: id, title: title, detail: folder, state: .running, pid: getpid())
+    var started = Message(.push, id: id, title: title, state: .running, pid: getpid(), project: project)
     started.setOrigin()
     _ = try? TuckleSocket.send(started)
 
@@ -47,8 +47,8 @@ func runCommand(title: String?, command: [String]) -> Int32 {
         _ = try? TuckleSocket.send(Message(.clear, id: id)) // you stopped it, so there is nothing to tell you
     } else {
         _ = try? TuckleSocket.send(Message(.push, id: id, title: title,
-                                          detail: code == 0 ? folder : "\(folder) · exit \(code)",
-                                          state: code == 0 ? .success : .error))
+                                          detail: code == 0 ? nil : "exit \(code)",
+                                          state: code == 0 ? .success : .error, project: project))
     }
     return code
 }

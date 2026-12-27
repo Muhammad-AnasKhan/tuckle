@@ -41,7 +41,10 @@ struct HeroCard: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             SourceIcon(activity: activity, size: 15)
-                            Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).layoutPriority(1)
+                            if let subject = activity.subject {
+                                Text(subject).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                            }
                         }
                         .padding(.trailing, 48) // the time sits there
                         details
@@ -83,7 +86,7 @@ struct HeroCard: View {
                 }
             }
         } else {
-            Text(activity.detail ?? "Running").font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(3)
+            Text(activity.detail ?? (activity.state == .success ? "Finished" : "Running")).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

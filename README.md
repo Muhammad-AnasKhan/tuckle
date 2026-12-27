@@ -12,13 +12,13 @@ For Claude Code sessions you see each step as it happens, and the lines it is ch
 
 It also shows what's playing, with previous, play/pause and next buttons.
 
-With nothing going on, the notch is just the notch. While something runs, its app icon and name sit on one side and the number of active items on the other. Hover to see music, what is running, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
+With nothing going on, the notch is just the notch. While something runs, its app icon and project sit on one side and the number of active items on the other. Hover to see music, what is running, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. If something still needs you after 8 seconds, it appears anyway. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
 
 Click an activity to go back to where it is running. In Warp and the Claude desktop app that is the exact tab or session; elsewhere it is the app. Use `--url` to open something else, such as a CI run.
 
 When Claude Code asks for permission, you can allow or deny that one request from the notch. The full command is always shown, and Claude's own prompt stays usable, so you can answer in either place. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
 
-The menu bar icon has settings for music, your next event, approvals, opening at login and which events open the notch.
+The menu bar icon has settings for music, sounds, your next event, approvals, opening at login and which events open the notch.
 
 It needs no permissions, except calendar access if you turn on your next event.
 
@@ -37,25 +37,25 @@ tuckle app
 
 This installs `tuckle` and `tuckle-media` to `~/.local/bin`, which needs to be on your `PATH`. Pass another folder to install there instead, but keep the two together. Stop the app with `tuckle quit`. Run `tuckle login on` to start it when you log in. Run `tuckle help` for every option.
 
-## Claude Code
+## Connect your coding agents
 
-Shows each session as working, waiting for you, or finished. Add this to `~/.claude/settings.json`, merging it with any hooks you already have. `Interrupt` needs Claude Code 2.1.335 or later.
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "tuckle hook", "timeout": 600 }] }],
-    "Notification": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "StopFailure": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "Interrupt": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "tuckle hook" }] }]
-  }
-}
+```bash
+tuckle setup
 ```
+
+This adds Tuckle's hooks to Claude Code and Codex, whichever you have, next to any hooks you already use. The original file is kept as `settings.json.before-tuckle` or `hooks.json.before-tuckle`; keys in the new file are sorted. Undo it with `tuckle remove`. Codex asks you to trust new hooks: run `/hooks` in Codex once.
+
+Codex support follows its documentation and hasn't been tested with live sessions yet.
+
+## Show long terminal commands by themselves
+
+Add this to `~/.zshrc`, and any command that takes longer than 10 seconds shows up without `tuckle run`:
+
+```bash
+eval "$(tuckle shell)"
+```
+
+Editors, shells and servers such as `npm run dev` are skipped. Set `TUCKLE_AFTER` (seconds) or `TUCKLE_IGNORE` (a pattern) before that line to change this.
 
 ## Protocol
 

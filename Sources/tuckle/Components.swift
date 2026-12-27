@@ -68,9 +68,9 @@ struct SourceIcon: View {
 enum AppIcons {
     private static var cache: [String: NSImage] = [:]
 
-    /// A Claude session shows Claude's icon even when it runs inside a terminal.
+    /// An agent's session shows its own icon even when it runs inside a terminal.
     static func icon(for activity: Activity) -> NSImage? {
-        if activity.isClaude, let claude = icon("com.anthropic.claudefordesktop") { return claude }
+        if let id = activity.agent?.bundleID, let own = icon(id) { return own }
         return activity.app.flatMap(icon)
     }
 
@@ -83,11 +83,18 @@ enum AppIcons {
     }
 }
 
-extension Activity {
-    var isClaude: Bool { id.hasPrefix("claude-") }
+extension Agent {
+    var bundleID: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex" }
+}
 
-    /// The icon already says Claude, so only the project is left to say.
-    var name: String { isClaude ? title.replacingOccurrences(of: "Claude · ", with: "") : title }
+extension Activity {
+    var agent: Agent? { Agent.allCases.first { id.hasPrefix($0.rawValue + "-") } }
+
+    /// What you see first: the project if there is one.
+    var name: String { project ?? title }
+
+    /// What is going on in that project: your request to an agent, or the command.
+    var subject: String? { agent != nil ? topic : project == nil ? nil : title }
 }
 
 struct Bar: View {

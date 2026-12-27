@@ -28,6 +28,8 @@ public struct Step: Codable, Equatable, Sendable {
                 from: input["old_string"] as? String ?? "", to: input["new_string"] as? String ?? ""))
         case "Write":
             self.init(kind: .edit, text: file() ?? "a file", change: Change(from: "", to: input["content"] as? String ?? ""))
+        case "apply_patch":
+            self.init(patch: input["command"] as? String ?? "")
         case "NotebookEdit":
             self.init(kind: .edit, text: file("notebook_path") ?? "a notebook")
         case "Bash":
@@ -44,6 +46,20 @@ public struct Step: Codable, Equatable, Sendable {
             // MCP tools are named mcp__server__tool.
             self.init(kind: .other, text: tool.components(separatedBy: "__").last?.replacingOccurrences(of: "_", with: " ") ?? tool)
         }
+    }
+}
+
+extension Step {
+    /// Codex edits files with a patch: "*** Update File: path", then lines that start with + or -.
+    init(patch: String) {
+        let lines = patch.components(separatedBy: "\n")
+        let files = lines.compactMap { line in
+            ["*** Update File: ", "*** Add File: ", "*** Delete File: "].first(where: line.hasPrefix).map { line.dropFirst($0.count) }
+        }
+        let name = files.first.map { ($0 as NSString).lastPathComponent } ?? "files"
+        self.init(kind: .edit, text: files.count > 1 ? "\(name) and \(files.count - 1) more" : name, change: Change(
+            from: lines.filter { $0.hasPrefix("-") }.map { String($0.dropFirst()) }.joined(separator: "\n"),
+            to: lines.filter { $0.hasPrefix("+") }.map { String($0.dropFirst()) }.joined(separator: "\n")))
     }
 }
 

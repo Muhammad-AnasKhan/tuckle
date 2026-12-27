@@ -104,13 +104,20 @@ final class NotchModel: ObservableObject {
     func ask(_ message: Message) -> Approval.ID? {
         var push = message
         push.command = .push
-        _ = handle(push)
-        guard Settings.isOn(Settings.approvals), let approval = Approval(message) else { return nil }
+        guard Settings.isOn(Settings.approvals), let approval = Approval(message) else {
+            _ = handle(push)
+            return nil
+        }
+        _ = store.push(push) // without the usual alert, because the request itself says more
+        updateTimer()
         approvals.append(approval)
-        alertID = nil // the request itself says more than the alert would
-        if Settings.opensNotch(for: .waiting), !isInFront(approval.activityID) {
-            showsApproval = true
-            closeAlert(after: 10)
+        alertID = nil
+        if Settings.opensNotch(for: .waiting) {
+            whenNotInFront(approval.activityID, stillWaiting: { [weak self] in self?.approvals.contains { $0.id == approval.id } == true }) { [weak self] in
+                self?.showsApproval = true
+                self?.playSound(for: .waiting)
+                self?.closeAlert(after: 10)
+            }
         }
         return approval.id
     }
@@ -178,9 +185,38 @@ final class NotchModel: ObservableObject {
     }
 
     private func alert(_ id: String, seconds: Double) {
-        guard !isInFront(id) else { return }
-        alertID = id
-        closeAlert(after: seconds)
+        let state = activities.first { $0.id == id }?.state
+        let show = { [weak self] in
+            self?.alertID = id
+            if let state { self?.playSound(for: state) }
+            self?.closeAlert(after: seconds)
+        }
+        if state == .waiting {
+            whenNotInFront(id, stillWaiting: { [weak self] in
+                self?.approvals.isEmpty == true && self?.activities.first { $0.id == id }?.state == .waiting
+            }, show)
+        } else if !isInFront(id) {
+            show()
+        }
+    }
+
+    /// In the same app you may be looking at the question already, or at another session. So give it a moment first.
+    private func whenNotInFront(_ id: String, stillWaiting: @escaping () -> Bool, _ show: @escaping () -> Void) {
+        guard isInFront(id) else { return show() }
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if stillWaiting() { show() }
+        }
+    }
+
+    private func playSound(for state: ActivityState) {
+        guard Settings.isOn(Settings.sounds) else { return }
+        let name = switch state {
+        case .waiting: "Ping"
+        case .error: "Basso"
+        case .success, .running: "Glass"
+        }
+        NSSound(named: name)?.play()
     }
 
     /// No need to interrupt you about the app you are already using.

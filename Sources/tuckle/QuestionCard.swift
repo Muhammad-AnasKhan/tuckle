@@ -39,7 +39,7 @@ struct QuestionCard: View {
         .modifier(Glow(color: ActivityState.waiting.color))
         .task(id: index) {
             armed = false
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(400))
             armed = true
         }
     }
@@ -91,7 +91,13 @@ struct CardTitle: View {
         HStack(spacing: 11) {
             Turtle(mood: mood, width: 58)
             VStack(alignment: .leading, spacing: 2) {
-                Text(folder ?? name).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).lineLimit(1).truncationMode(.head)
+                HStack(spacing: 6) {
+                    Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(ActivityState.waiting.color).layoutPriority(1)
+                    if let folder {
+                        Text(folder).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).truncationMode(.head)
+                    }
+                }
+                .lineLimit(1)
                 Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -121,5 +127,5 @@ struct CardButtonLabel: View {
 }
 
 extension Approval {
-    var name: String { title.replacingOccurrences(of: "Claude · ", with: "") }
+    var name: String { project ?? title }
 }
