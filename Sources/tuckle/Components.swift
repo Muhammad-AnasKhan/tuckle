@@ -1,0 +1,131 @@
+import AppKit
+import TuckleCore
+import SwiftUI
+
+extension ActivityState {
+    /// Work in progress is plain white. Colour is kept for things worth noticing.
+    var color: Color {
+        switch self {
+        case .running: .white
+        case .waiting: Color(red: 1, green: 0.76, blue: 0.28)
+        case .success: Color(red: 0.35, green: 0.85, blue: 0.51)
+        case .error: Color(red: 1, green: 0.42, blue: 0.41)
+        }
+    }
+}
+
+/// Black shape that flares into the top edge of the screen, like the notch itself.
+struct NotchShape: Shape {
+    var ear: CGFloat
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(ear, radius) }
+        set { (ear, radius) = (newValue.first, newValue.second) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX + ear, right = rect.maxX - ear
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: left, y: rect.minY + ear), control: CGPoint(x: left, y: rect.minY))
+        path.addLine(to: CGPoint(x: left, y: rect.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: left + radius, y: rect.maxY), control: CGPoint(x: left, y: rect.maxY))
+        path.addLine(to: CGPoint(x: right - radius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: right, y: rect.maxY - radius), control: CGPoint(x: right, y: rect.maxY))
+        path.addLine(to: CGPoint(x: right, y: rect.minY + ear))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: right, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The icon of the app an activity belongs to, with a dot when it needs attention or is done.
+struct SourceIcon: View {
+    let activity: Activity
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let icon = AppIcons.icon(for: activity) {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                Image(systemName: "terminal.fill").font(.system(size: size * 0.7)).foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if activity.state != .running {
+                Circle().fill(activity.state.color).frame(width: size * 0.38, height: size * 0.38)
+                    .padding(1.5).background(.black, in: Circle())
+                    .offset(x: 2.5, y: 2.5)
+            }
+        }
+    }
+}
+
+@MainActor
+enum AppIcons {
+    private static var cache: [String: NSImage] = [:]
+
+    /// A Claude session shows Claude's icon even when it runs inside a terminal.
+    static func icon(for activity: Activity) -> NSImage? {
+        if activity.isClaude, let claude = icon("com.anthropic.claudefordesktop") { return claude }
+        return activity.app.flatMap(icon)
+    }
+
+    private static func icon(_ bundleID: String) -> NSImage? {
+        if let cached = cache[bundleID] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        cache[bundleID] = image
+        return image
+    }
+}
+
+extension Activity {
+    var isClaude: Bool { id.hasPrefix("claude-") }
+
+    /// The icon already says Claude, so only the project is left to say.
+    var name: String { isClaude ? title.replacingOccurrences(of: "Claude · ", with: "") : title }
+
+    /// Only said when it adds something the icon and dot don't.
+    var note: String? {
+        switch state {
+        case .running, .success: nil
+        case .waiting: "Needs you"
+        case .error: detail
+        }
+    }
+}
+
+struct Bar: View {
+    let value: Double
+
+    var body: some View {
+        GeometryReader { area in
+            Capsule().fill(.white.opacity(0.18))
+            Capsule().fill(.white.opacity(0.85)).frame(width: max(2, area.size.width * value))
+        }
+        .frame(height: 2)
+    }
+}
+
+struct Artwork: View {
+    let data: Data?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image = data.flatMap(NSImage.init(data:)) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "music.note").font(.system(size: size * 0.45)).foregroundStyle(.white.opacity(0.7))
+                    .frame(width: size, height: size)
+                    .background(.white.opacity(0.14))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+    }
+}
