@@ -5,6 +5,7 @@ enum Settings {
     static let nextEvent = "nextEvent"
     static let music = "music"
     static let sounds = "sounds"
+    static let ci = "ci"
     static let approvals = "approvals"
     static let openOnSuccess = "openOnSuccess"
     static let openOnError = "openOnError"
@@ -12,7 +13,7 @@ enum Settings {
 
     private static let defaults: UserDefaults = {
         let defaults = UserDefaults(suiteName: "dev.tuckle.app")!
-        defaults.register(defaults: [nextEvent: false, sounds: false, music: true, approvals: true, openOnSuccess: true, openOnError: true, openOnWaiting: true])
+        defaults.register(defaults: [nextEvent: false, sounds: false, ci: true, music: true, approvals: true, openOnSuccess: true, openOnError: true, openOnWaiting: true])
         return defaults
     }()
 
@@ -49,6 +50,8 @@ enum LoginItem {
             "Label": label,
             "ProgramArguments": [executable, "app"],
             "RunAtLoad": true,
+            // Comes back after a crash, but stays closed after you quit it.
+            "KeepAlive": ["SuccessfulExit": false],
             "ProcessType": "Interactive",
         ]
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

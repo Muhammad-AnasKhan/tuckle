@@ -15,4 +15,11 @@ codesign --force --sign - --identifier com.apple.tuckle.media "$target/.tuckle-m
 for name in tuckle tuckle-media; do
   mv -f "$target/.$name.new" "$target/$name"
 done
-echo "Installed to $target. Start it with: tuckle app"
+# A running copy keeps using the old version until it is restarted.
+job="gui/$(id -u)/dev.tuckle.app"
+if [ "$target" = "$HOME/.local/bin" ] && launchctl print "$job" >/dev/null 2>&1; then
+  launchctl kickstart -k "$job"
+  echo "Installed to $target and restarted."
+else
+  echo "Installed to $target. Start it with: tuckle app"
+fi

@@ -16,9 +16,9 @@ With nothing going on, the notch is just the notch. While something runs, its ap
 
 Click an activity to go back to where it is running. In Warp and the Claude desktop app that is the exact tab or session; elsewhere it is the app. Use `--url` to open something else, such as a CI run.
 
-When Claude Code asks for permission, you can allow or deny that one request from the notch. The full command is always shown, and Claude's own prompt stays usable, so you can answer in either place. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
+When Claude Code asks for permission, you can allow or deny that one request from the notch. The full command is always shown, and Claude's own prompt stays usable, so you can answer in either place. Once you do, the request leaves the notch. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
 
-The menu bar icon has settings for music, sounds, your next event, approvals, opening at login and which events open the notch.
+The menu bar icon has settings for music, sounds, CI, your next event, approvals, opening at login and which events open the notch.
 
 It needs no permissions, except calendar access if you turn on your next event.
 
@@ -57,6 +57,12 @@ eval "$(tuckle shell)"
 
 Editors, shells and servers such as `npm run dev` are skipped. Set `TUCKLE_AFTER` (seconds) or `TUCKLE_IGNORE` (a pattern) before that line to change this.
 
+Tuckle remembers how long each command took in each project, so the next time it can say how long is left. It keeps the last five times on your Mac under a hash of the command, never the command itself.
+
+## Follow CI after a push
+
+With the shell code above, or when Claude Code or Codex runs `git push`, Tuckle follows the commit's GitHub Actions runs and tells you when they pass or fail. Click to open them. Needs the [GitHub CLI](https://cli.github.com), signed in. Run `tuckle ci` to follow the current commit yourself, or turn it off in the menu.
+
 ## Protocol
 
 The CLI sends one JSON line to a Unix socket at `~/Library/Application Support/Tuckle/tuckle.sock` (override it with `TUCKLE_SOCKET`) and gets one JSON line back:
@@ -73,9 +79,10 @@ macOS has no public API for reading what other apps are playing, so `tuckle-medi
 
 ```bash
 swift test
+Tests/stress.py
 ./demo.sh
 ```
 
-`demo.sh` walks through everything Tuckle shows. MIT licensed.
+`stress.py` tries to break a hidden copy of the app: floods, bad input, freezes, crashes, and requests answered elsewhere. `demo.sh` walks through everything Tuckle shows. MIT licensed.
 
 The layout takes inspiration from [Coucou](https://github.com/Louis-CFM/coucou) and [MioIsland](https://github.com/MioMioOS/MioIsland). No code or artwork from either is used.

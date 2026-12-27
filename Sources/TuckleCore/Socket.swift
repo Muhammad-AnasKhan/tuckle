@@ -38,7 +38,8 @@ public enum TuckleSocket {
         let bound = try withAddress(path) { bind(fd, $0, $1) }
         umask(previousMask)
         guard bound == 0 else { throw SocketError("bind") }
-        guard listen(fd, 16) == 0 else { throw SocketError("listen") }
+        // Several agents can report at the same moment, and a full queue refuses them.
+        guard listen(fd, 128) == 0 else { throw SocketError("listen") }
 
         Thread.detachNewThread {
             while true {

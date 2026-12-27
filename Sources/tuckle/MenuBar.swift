@@ -23,6 +23,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         addSetting("Something needs you", Settings.openOnWaiting, to: menu)
         menu.addItem(.separator())
         addSetting("Approve Claude Requests Here", Settings.approvals, to: menu)
+        addSetting("Follow CI After a Push", Settings.ci, to: menu)
         addSetting("Play Sounds", Settings.sounds, to: menu)
         addSetting("Show Music", Settings.music, to: menu)
         addSetting("Show Next Event", Settings.nextEvent, to: menu)

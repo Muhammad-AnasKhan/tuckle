@@ -45,6 +45,10 @@ public struct Message: Codable, Equatable, Sendable {
     public var topic: String?
     /// Only an update: ignored when the activity is over or was dismissed.
     public var continues: Bool?
+    /// The tool call this is about.
+    public var call: ToolCall?
+    /// How long this usually takes, in seconds.
+    public var expected: Double?
     public var startedAt: Date?
 
     public init(_ command: Command, id: String? = nil, title: String? = nil, detail: String? = nil,
@@ -96,11 +100,27 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
     public var app: String?
     /// The latest few, oldest first.
     public var steps: [Step]?
+    /// The latest step that changed a file. It stays in view while other steps come and go.
+    public var lastEdit: Step?
     public var topic: String?
     public var project: String?
+    public var expected: Double?
+
+    /// 0...0.97 while it runs, or nil without an estimate. Never full, because an estimate can be wrong.
+    public func estimatedProgress(at now: Date = Date()) -> Double? {
+        guard state == .running, let expected else { return nil }
+        return min(max(now.timeIntervalSince(startedAt) / expected, 0), 0.97)
+    }
+
+    /// Seconds left, or nil without an estimate or once it takes longer than usual.
+    public func estimatedTimeLeft(at now: Date = Date()) -> Double? {
+        guard state == .running, let expected else { return nil }
+        let left = expected - now.timeIntervalSince(startedAt)
+        return left > 0 ? left : nil
+    }
 }
 
-public struct ActivityStore {
+public struct ActivityStore: Equatable {
     public private(set) var activities: [Activity] = []
     /// The latest result of each activity that finished, newest first, including ones already gone.
     public private(set) var finished: [Activity] = []
@@ -119,6 +139,8 @@ public struct ActivityStore {
         if state == .running, activity.finishedAt != nil {
             activity.startedAt = now
             activity.steps = nil
+            activity.lastEdit = nil
+            activity.expected = nil
         }
         if state != activity.state { activity.progress = nil }
 
@@ -129,8 +151,12 @@ public struct ActivityStore {
         activity.updatedAt = now
         activity.topic = message.topic ?? activity.topic
         activity.project = message.project ?? activity.project
+        activity.expected = message.expected ?? activity.expected
         activity.startedAt = message.startedAt ?? activity.startedAt
-        if let step = message.step { activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3)) }
+        if let step = message.step {
+            activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3))
+            if step.change != nil { activity.lastEdit = step }
+        }
         activity.url = message.url ?? activity.url
         activity.app = message.app ?? activity.app
 

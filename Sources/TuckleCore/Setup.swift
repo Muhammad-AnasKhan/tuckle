@@ -34,7 +34,7 @@ public enum HookSetup {
             let command = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' hook" + (agent == .claude ? "" : " \(agent.rawValue)")
             for event in agent.events {
                 // A request waits for you. Everything else is over in milliseconds.
-                let timeout = event == "PermissionRequest" ? 600 : event == "Interrupt" ? 3 : 5
+                let timeout = event == "PermissionRequest" ? Approval.timeLimit + 60 : event == "Interrupt" ? 3 : 5
                 let group: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": timeout]]]
                 hooks[event] = (hooks[event] as? [Any] ?? []) + [group]
             }
@@ -91,6 +91,8 @@ public func shellIntegration(executable: String) -> String {
 
     _tuckle_preexec() {
       unset _tuckle_started
+      _tuckle_pushed=0
+      [[ $1 =~ '(^|[;&|] *)git push( |$)' && $1 != *--dry-run* ]] && _tuckle_pushed=1
       [[ $1 =~ $TUCKLE_IGNORE ]] && return
       _tuckle_command=${${1%%$'\n'*}[1,120]} _tuckle_started=$EPOCHREALTIME
       # Waits quietly, and is stopped by the next prompt if the command was quick.
@@ -112,6 +114,7 @@ public func shellIntegration(executable: String) -> String {
           TUCKLE_BIN push --id "shell-$$" --title "$_tuckle_command" --folder "$PWD" --detail "exit $code" --state error --since ${_tuckle_started%.*}
         fi &>/dev/null
       fi
+      (( code == 0 && _tuckle_pushed )) && ( TUCKLE_BIN ci &>/dev/null </dev/null &! )
       unset _tuckle_started
     }
 

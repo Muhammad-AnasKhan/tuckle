@@ -2,6 +2,9 @@ import Foundation
 
 /// Something Claude Code is waiting on that can be answered from the notch.
 public struct Approval: Identifiable, Equatable, Sendable {
+    /// How long a request stays in the notch, in seconds. After that it can still be answered in the agent itself.
+    public static let timeLimit = 4 * 3600
+
     public let id = UUID()
     public var activityID: String
     public var title: String
@@ -11,6 +14,7 @@ public struct Approval: Identifiable, Equatable, Sendable {
     public var request: String
     /// Empty for a permission request.
     public var questions: [Question]
+    public var call: ToolCall?
 
     public init?(_ message: Message) {
         guard message.command == .ask, let id = message.id, let tool = message.tool, let request = message.request
@@ -22,6 +26,7 @@ public struct Approval: Identifiable, Equatable, Sendable {
         project = message.project
         self.request = request
         questions = message.questions ?? []
+        call = message.call
     }
 
     /// The same for questions. Claude Code wants the original input back with the answers added.

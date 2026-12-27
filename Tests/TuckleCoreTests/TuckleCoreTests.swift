@@ -155,7 +155,8 @@ final class TuckleCoreTests: XCTestCase {
         }
         XCTAssertEqual(stop(#""last_assistant_message":"\n## **All** [done](http://x) now\nmore""#)?.detail, "All done now")
         XCTAssertEqual(stop(#""background_tasks":[]"#)?.state, .success)
-        XCTAssertEqual(stop(#""background_tasks":[{"id":"1"}]"#)?.state, .running)
+        XCTAssertEqual(stop(#""background_tasks":[{"id":"1","type":"subagent"}]"#)?.state, .running)
+        XCTAssertEqual(stop(#""background_tasks":[{"id":"1","type":"shell"}]"#)?.state, .success)
     }
 
     func testLateEventsDontReviveASession() {
@@ -234,6 +235,47 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(session(in: "plain", startedIn: "shop"), "plain")
     }
 
+    func testDurations() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("durations-\(getpid()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var durations = Durations(file: file)
+        XCTAssertNil(durations.estimate("deploy --token hunter2", in: "shop"))
+        for seconds in [100.0, 20, 22, 300, 21, 23] { durations.record("deploy --token hunter2", in: "shop", seconds: seconds) }
+        durations.record("ls", in: "shop", seconds: 0.1)
+        let reloaded = Durations(file: file)
+        XCTAssertEqual(reloaded.estimate("deploy --token hunter2", in: "shop"), 22) // median of the last five
+        XCTAssertNil(reloaded.estimate("deploy --token hunter2", in: "web"))
+        XCTAssertNil(reloaded.estimate("ls", in: "shop"))
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("hunter2"))
+
+        var store = ActivityStore()
+        var message = Message(.push, state: .running)
+        message.expected = 20
+        _ = store.push(message, now: start)
+        let activity = store.activities[0]
+        XCTAssertEqual(activity.estimatedProgress(at: start + 5), 0.25)
+        XCTAssertEqual(activity.estimatedTimeLeft(at: start + 5), 15)
+        XCTAssertEqual(activity.estimatedProgress(at: start + 90), 0.97)
+        XCTAssertNil(activity.estimatedTimeLeft(at: start + 90))
+    }
+
+    func testCI() {
+        func run(_ status: String, _ conclusion: String = "", _ name: String = "Tests") -> CIRun {
+            CIRun(status: status, conclusion: conclusion, url: "https://github.com/me/shop/actions/runs/1", workflowName: name)
+        }
+        func message(_ runs: CIRun...) -> Message? { ciMessage(for: runs, commit: "abc", project: "shop") }
+        XCTAssertNil(message())
+        XCTAssertEqual(message(run("queued"))?.state, .running)
+        XCTAssertEqual(message(run("completed", "success"), run("in_progress"))?.detail, "1 of 2 done")
+        XCTAssertEqual(message(run("completed", "success"), run("completed", "skipped"))?.state, .success)
+        XCTAssertEqual(message(run("completed", "success"), run("in_progress"))?.url, "https://github.com/me/shop/commit/abc/checks")
+        XCTAssertEqual(message(run("in_progress"), run("completed", "failure", "Lint"))?.detail, "Lint failed")
+        XCTAssertEqual(message(run("completed", "cancelled"))?.command, .clear)
+
+        for command in ["git push", "git push -u origin main", "npm test && git push", "git -C /x push"] { XCTAssertTrue(pushesToGit(command), command) }
+        for command in ["git pull", "echo git push", "git push --dry-run", "git push origin --delete x", "git pushd"] { XCTAssertFalse(pushesToGit(command), command) }
+    }
+
     func testOrigin() {
         func origin(_ environment: [String: String], url: String? = nil) -> Message {
             var message = Message(.push, url: url)
@@ -282,6 +324,26 @@ final class TuckleCoreTests: XCTestCase {
         }
         XCTAssertEqual(try TuckleSocket.send(Message(.push, title: "héllo"), path: path).error, "héllo")
         XCTAssertThrowsError(try TuckleSocket.serve(path: path) { _, _ in Reply() })
+        // Many at once, next to clients that never finish their request
+        let stalled = (0..<30).map { _ in socket(AF_UNIX, SOCK_STREAM, 0) }
+        defer { stalled.forEach { close($0) } }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        for fd in stalled {
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            XCTAssertEqual(connected, 0)
+        }
+        let answered = NSLock(), count = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+        count.initialize(to: 0)
+        defer { count.deallocate() }
+        DispatchQueue.concurrentPerform(iterations: 200) { _ in
+            guard (try? TuckleSocket.send(Message(.push, title: "x"), path: path))?.error == "x" else { return }
+            answered.withLock { count.pointee += 1 }
+        }
+        XCTAssertEqual(count.pointee, 200)
         // A waiting request must not hold up others, and must notice when its client goes away.
         XCTAssertThrowsError(try TuckleSocket.send(Message(.ask), path: path, timeout: 1))
         XCTAssertEqual(try TuckleSocket.send(Message(.push, title: "b"), path: path).error, "b")

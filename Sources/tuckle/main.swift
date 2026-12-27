@@ -25,6 +25,10 @@ do {
     case .help:
         print(CLICommand.usage)
     case .app:
+        if (try? TuckleSocket.send(Message(.list))) != nil {
+            print("Tuckle is already running.") // not an error, or launchd would keep trying
+            exit(0)
+        }
         try MainActor.assumeIsolated { try NotchApp.start() }
     case let .hook(agent):
         // Hooks must never block or fail a session, so errors are ignored.
@@ -32,9 +36,10 @@ do {
         if var message = messageForHook(input, from: agent, agentPID: ProcessInfo.processInfo.environment["CLAUDE_PID"].flatMap(Int32.init) ?? ancestor(named: agent.rawValue),
                                            projectFolder: ProcessInfo.processInfo.environment["CLAUDE_PROJECT_DIR"]) {
             message.setOrigin()
+            if let folder = folderPushed(by: input) { followCIInBackground(in: folder) }
             // Only an explicit click produces output. Anything else leaves it to Claude's own prompt,
             // which stays usable the whole time.
-            let reply = try? TuckleSocket.send(message, timeout: message.command == .ask ? 600 : 1)
+            let reply = try? TuckleSocket.send(message, timeout: message.command == .ask ? Approval.timeLimit + 30 : 1)
             if let allow = reply?.allow { print(Approval.hookOutput(allow: allow)) }
             if let answers = reply?.answers, let output = Approval.hookOutput(answers: answers, to: input) { print(output) }
         }
@@ -53,6 +58,8 @@ do {
         if install {
             print("\nTo show long terminal commands too, add this to ~/.zshrc:\n  eval \"$(tuckle shell)\"")
         }
+    case .ci:
+        followCI()
     case .shell:
         print(shellIntegration(executable: Bundle.main.executableURL?.path ?? "tuckle"))
     case let .run(title, command):

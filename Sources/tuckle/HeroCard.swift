@@ -30,8 +30,10 @@ struct HeroCard: View {
     let open: () -> Void
     let dismiss: () -> Void
 
+    private static let stepHeight: CGFloat = 18
     private var canOpen: Bool { activity.url != nil || activity.app != nil }
-    private var change: Change? { activity.state == .running ? activity.steps?.last?.change : nil }
+    /// The latest edit stays while other steps come and go. Otherwise the card would keep changing its size.
+    private var edit: Step? { activity.state == .running ? activity.lastEdit : nil }
 
     var body: some View {
         Button(action: open) {
@@ -52,7 +54,7 @@ struct HeroCard: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let change, !change.lines.isEmpty { ChangeView(change: change) }
+                if let edit, let change = edit.change { ChangeView(file: edit.text, change: change) }
             }
             .padding(12)
             .contentShape(Rectangle())
@@ -69,34 +71,55 @@ struct HeroCard: View {
     @ViewBuilder private var details: some View {
         if let progress = activity.progress {
             Bar(value: progress).padding(.vertical, 6)
+        } else if activity.state == .running, activity.expected != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: 7) {
+                    Text([activity.estimatedTimeLeft(at: context.date).map { "About \(roughly($0)) left" } ?? "Taking longer than usual",
+                          activity.detail].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                    Bar(value: activity.estimatedProgress(at: context.date) ?? 0)
+                }
+            }
         } else if activity.state == .running, let steps = activity.steps, !steps.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     let latest = index == steps.count - 1
                     HStack(spacing: 7) {
                         Image(systemName: step.kind.symbol).font(.system(size: 10)).frame(width: 13)
                         Text(step.label)
-                        if latest, let change = step.change {
-                            Text("+\(change.added)").foregroundStyle(ActivityState.success.color)
-                            Text("−\(change.removed)").foregroundStyle(ActivityState.error.color)
-                        }
                     }
+                    .frame(height: Self.stepHeight)
                     .font(.system(size: 12, weight: latest ? .medium : .regular))
                     .foregroundStyle(.white.opacity(latest ? 0.95 : 0.35))
                 }
             }
+            .frame(height: 3 * Self.stepHeight, alignment: .top)
         } else {
             Text(activity.detail ?? (activity.state == .success ? "Finished" : "Running")).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                // Room for the steps that will follow
+                .frame(minHeight: activity.agent != nil && activity.state == .running ? 3 * Self.stepHeight : nil, alignment: .top)
         }
     }
 }
 
 struct ChangeView: View {
+    let file: String
     let change: Change
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Text(file).foregroundStyle(.white.opacity(0.6))
+                Spacer(minLength: 0)
+                Text("+\(change.added)").foregroundStyle(ActivityState.success.color)
+                Text("−\(change.removed)").foregroundStyle(ActivityState.error.color)
+            }
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(.white.opacity(0.06))
             ForEach(Array(change.lines.enumerated()), id: \.offset) { _, line in
                 let color = line.added ? ActivityState.success.color : ActivityState.error.color
                 HStack(spacing: 8) {
@@ -166,6 +189,13 @@ extension Step.Kind {
         case .other: "puzzlepiece.extension"
         }
     }
+}
+
+/// An estimate shouldn't look exact: 8s, 40s, 3 min.
+func roughly(_ seconds: Double) -> String {
+    if seconds < 10 { return "\(max(1, Int(seconds.rounded())))s" }
+    if seconds < 60 { return "\(Int((seconds / 5).rounded()) * 5)s" }
+    return "\(Int((seconds / 60).rounded(.up))) min"
 }
 
 /// 75 becomes 1:15, and 3675 becomes 1:01:15.
