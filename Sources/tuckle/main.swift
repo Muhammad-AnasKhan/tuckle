@@ -24,6 +24,8 @@ do {
     switch try CLICommand.parse(Array(CommandLine.arguments.dropFirst())) {
     case .help:
         print(CLICommand.usage)
+    case .version:
+        print(version)
     case .app:
         if (try? TuckleSocket.send(Message(.list))) != nil {
             print("Tuckle is already running.") // not an error, or launchd would keep trying
@@ -44,7 +46,7 @@ do {
             if let answers = reply?.answers, let output = Approval.hookOutput(answers: answers, to: input) { print(output) }
         }
     case let .setup(agents, install):
-        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else { fail("can't find itself") }
+        guard let executable = Bundle.main.executableURL.map(lastingPath) else { fail("can't find itself") }
         for agent in agents {
             let folder = NSHomeDirectory() + "/" + (agent.hooksFile as NSString).deletingLastPathComponent
             guard FileManager.default.fileExists(atPath: folder) else {
@@ -61,12 +63,13 @@ do {
     case .ci:
         followCI()
     case .shell:
-        print(shellIntegration(executable: Bundle.main.executableURL?.path ?? "tuckle"))
+        print(shellIntegration(executable: Bundle.main.executableURL.map(lastingPath) ?? "tuckle"))
     case let .run(title, command):
         exit(runCommand(title: title, command: command))
     case let .login(on):
         try LoginItem.set(on)
-        print(on ? "Tuckle will start when you log in." : "Tuckle will no longer start when you log in.")
+        if on { LoginItem.start() }
+        print(on ? "Tuckle is running, and will start when you log in." : "Tuckle will no longer start when you log in.")
     case var .send(message):
         message.setOrigin()
         let reply: Reply

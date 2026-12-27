@@ -276,6 +276,12 @@ final class TuckleCoreTests: XCTestCase {
         for command in ["git pull", "echo git push", "git push --dry-run", "git push origin --delete x", "git pushd"] { XCTAssertFalse(pushesToGit(command), command) }
     }
 
+    func testPathSurvivesHomebrewUpdates() {
+        func path(_ path: String) -> String { lastingPath(for: URL(fileURLWithPath: path)) }
+        XCTAssertEqual(path("/opt/homebrew/Cellar/tuckle/0.1.0/bin/tuckle"), "/opt/homebrew/opt/tuckle/bin/tuckle")
+        XCTAssertEqual(path("/Users/me/.local/bin/tuckle"), "/Users/me/.local/bin/tuckle")
+    }
+
     func testOrigin() {
         func origin(_ environment: [String: String], url: String? = nil) -> Message {
             var message = Message(.push, url: url)

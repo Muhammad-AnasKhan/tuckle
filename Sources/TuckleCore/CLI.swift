@@ -5,7 +5,7 @@ public struct UsageError: Error, CustomStringConvertible {
 }
 
 public enum CLICommand: Equatable {
-    case app, help, ci
+    case app, help, ci, version
     case hook(Agent)
     case setup([Agent], install: Bool)
     case shell
@@ -34,7 +34,7 @@ public enum CLICommand: Equatable {
       tuckle clear [ID]                  remove one activity, or all
       tuckle list                        print activities as JSON
       tuckle hook                        read a hook event from stdin
-      tuckle login on|off                start the notch app when you log in
+      tuckle login on|off                start the notch app now and when you log in
       tuckle quit                        stop the notch app
     """
 
@@ -42,6 +42,7 @@ public enum CLICommand: Equatable {
         let rest = Array(arguments.dropFirst())
         switch arguments.first {
         case nil, "help", "--help", "-h": return .help
+        case "--version": return .version
         case "app": return .app
         case "hook": return .hook(try agent(rest) ?? .claude)
         case "setup", "remove":

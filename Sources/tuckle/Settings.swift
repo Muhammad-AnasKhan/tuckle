@@ -38,12 +38,25 @@ enum LoginItem {
 
     static var isOn: Bool { FileManager.default.fileExists(atPath: file.path) }
 
+    /// Loads the agent, which also starts the app. A copy that launchd runs already is replaced.
+    static func start() {
+        for arguments in [["bootout", "gui/\(getuid())/\(label)"], ["bootstrap", "gui/\(getuid())", file.path]] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            process.arguments = arguments
+            process.standardError = FileHandle.nullDevice
+            try? process.run()
+            process.waitUntilExit()
+            if arguments[0] == "bootout", process.terminationStatus == 0 { sleep(1) } // it needs a moment to go
+        }
+    }
+
     static func set(_ on: Bool) throws {
         guard on else {
             if isOn { try FileManager.default.removeItem(at: file) }
             return
         }
-        guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path else {
+        guard let executable = Bundle.main.executableURL.map(lastingPath) else {
             throw CocoaError(.fileNoSuchFile)
         }
         let agent: [String: Any] = [

@@ -26,16 +26,17 @@ It needs no permissions, except calendar access if you turn on your next event.
 
 ## Install
 
-Requires macOS 14 or later and Swift 5.10 or later, which comes with Xcode.
-
 ```bash
-git clone https://github.com/Muhammad-AnasKhan/tuckle.git
-cd tuckle
-./install.sh
-tuckle app
+brew install muhammad-anaskhan/tap/tuckle
+tuckle login on
+tuckle setup
 ```
 
-This installs `tuckle` and `tuckle-media` to `~/.local/bin`, which needs to be on your `PATH`. Pass another folder to install there instead, but keep the two together. Stop the app with `tuckle quit`. Run `tuckle login on` to start it when you log in. Run `tuckle help` for every option.
+The second line starts Tuckle, now and whenever you log in. The third connects Claude Code and Codex. Homebrew builds Tuckle on your Mac, which needs macOS 14 or later and Xcode 15.3 or later.
+
+After `brew upgrade`, run `tuckle login on` again to restart it. To uninstall, run `tuckle remove`, `tuckle login off` and `tuckle quit` first. Run `tuckle help` for every option.
+
+To build it yourself, clone this repository and run `./install.sh`, which installs to `~/.local/bin`.
 
 ## Connect your coding agents
 
