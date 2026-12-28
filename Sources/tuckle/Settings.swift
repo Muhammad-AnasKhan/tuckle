@@ -4,6 +4,7 @@ import TuckleCore
 enum Settings {
     static let nextEvent = "nextEvent"
     static let music = "music"
+    static let walk = "walk"
     static let sounds = "sounds"
     static let ci = "ci"
     static let approvals = "approvals"
@@ -13,7 +14,7 @@ enum Settings {
 
     private static let defaults: UserDefaults = {
         let defaults = UserDefaults(suiteName: "dev.tuckle.app")!
-        defaults.register(defaults: [nextEvent: false, sounds: false, ci: true, music: true, approvals: true, openOnSuccess: true, openOnError: true, openOnWaiting: true])
+        defaults.register(defaults: [nextEvent: false, sounds: false, ci: true, walk: true, music: true, approvals: true, openOnSuccess: true, openOnError: true, openOnWaiting: true])
         return defaults
     }()
 

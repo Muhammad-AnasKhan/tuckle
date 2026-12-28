@@ -3,20 +3,22 @@ import TuckleCore
 
 /// Tuckle himself. Walks while there is work, looks up when he needs you, and tucks in when it's quiet.
 struct Turtle: View {
-    enum Mood { case asleep, walking, calling, asking, happy, dizzy }
+    enum Mood { case asleep, walking, calling, asking, happy, dizzy, dancing }
 
     let mood: Mood
     var width: CGFloat = 84
+    /// Draws a single moment instead of moving.
+    var frozenAt: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let canvas = CGSize(width: 112, height: 78)
 
     var body: some View {
         // Only drawn while the notch is open, so the animation costs nothing the rest of the time.
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: reduceMotion || frozenAt != nil)) { context in
             Canvas { canvas, size in
                 canvas.scaleBy(x: size.width / Self.canvas.width, y: size.height / Self.canvas.height)
-                draw(in: &canvas, at: reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate)
+                draw(in: &canvas, at: frozenAt ?? (reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate))
             }
         }
         .frame(width: width, height: width * Self.canvas.height / Self.canvas.width)
@@ -28,10 +30,11 @@ struct Turtle: View {
     private static let ink = Color(red: 0.10, green: 0.17, blue: 0.15)
 
     private func draw(in canvas: inout GraphicsContext, at time: Double) {
-        let stride = mood == .walking ? sin(time * 7) : 0
+        let stride = mood == .walking ? sin(time * 7) : mood == .dancing ? sin(time * 4) : 0
         let lift: Double = switch mood {
         case .walking: abs(stride) * -1.5
         case .happy: -abs(sin(time * 5)) * 5
+        case .dancing: -abs(sin(time * 4)) * 4
         default: 0
         }
         let breath = mood == .asleep ? sin(time * 1.6) * 0.8 : 0
@@ -88,6 +91,7 @@ struct Turtle: View {
         case .walking: CGPoint(x: 91 + sin(time * 7) * 1.2, y: 42)
         case .calling, .asking: CGPoint(x: 90, y: 32 + sin(time * 4) * 1.5)
         case .happy: CGPoint(x: 91, y: 38)
+        case .dancing: CGPoint(x: 90 + sin(time * 4) * 3, y: 37)
         case .dizzy: CGPoint(x: 91 + sin(time * 3) * 2, y: 50)
         }
         head.y += lift
@@ -104,7 +108,7 @@ struct Turtle: View {
             let eye = CGPoint(x: head.x + 1.5 + side * 5.5, y: head.y - 1.5)
             switch mood {
             case .asleep: line(in: &canvas, from: CGPoint(x: eye.x - 2.5, y: eye.y), to: CGPoint(x: eye.x + 2.5, y: eye.y))
-            case .happy:
+            case .happy, .dancing:
                 var arc = Path()
                 arc.addArc(center: CGPoint(x: eye.x, y: eye.y + 1.5), radius: 3, startAngle: .degrees(200), endAngle: .degrees(340), clockwise: false)
                 canvas.stroke(arc, with: .color(Self.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -123,6 +127,16 @@ struct Turtle: View {
             canvas.fill(circle(CGPoint(x: head.x + 1.5 + side * 9, y: head.y + 4), 2.3),
                         with: .color(Color(red: 1, green: 0.56, blue: 0.52).opacity(0.65)))
         }
+        if mood == .dancing {
+            // Headphones
+            var band = Path()
+            band.addArc(center: CGPoint(x: head.x, y: head.y - 1), radius: 16.5, startAngle: .degrees(190), endAngle: .degrees(350), clockwise: false)
+            canvas.stroke(band, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            for side in [-1.0, 1.0] {
+                canvas.fill(Path(roundedRect: CGRect(x: head.x + side * 16 - 3.5, y: head.y - 6, width: 7, height: 13), cornerRadius: 3.5),
+                            with: .color(Color(red: 1, green: 0.5, blue: 0.45)))
+            }
+        }
         if mood != .asleep, mood != .dizzy {
             var smile = Path()
             smile.addArc(center: CGPoint(x: head.x + 1.5, y: head.y + 3), radius: 2.6, startAngle: .degrees(25), endAngle: .degrees(155), clockwise: false)
@@ -140,6 +154,12 @@ struct Turtle: View {
             let rise = time.truncatingRemainder(dividingBy: 2.5) / 2.5
             canvas.draw(Text("z").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.7 * (1 - rise))),
                         at: CGPoint(x: 94 + rise * 6, y: 38 - rise * 16))
+        case .dancing:
+            for (offset, note) in [(0.0, "♪"), (0.5, "♫")] {
+                let rise = (time / 2 + offset).truncatingRemainder(dividingBy: 1)
+                canvas.draw(Text(note).font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.85 * (1 - rise))),
+                            at: CGPoint(x: 62 + offset * 14 + sin(rise * 6) * 3, y: 14 - rise * 10))
+            }
         case .walking, .happy, .dizzy:
             break
         }

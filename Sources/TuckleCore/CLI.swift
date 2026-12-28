@@ -5,7 +5,7 @@ public struct UsageError: Error, CustomStringConvertible {
 }
 
 public enum CLICommand: Equatable {
-    case app, help, ci, version
+    case app, help, ci, version, reply
     case hook(Agent)
     case setup([Agent], install: Bool)
     case shell
@@ -41,6 +41,7 @@ public enum CLICommand: Equatable {
       tuckle clear [ID]                  remove one activity, or all
       tuckle list                        print activities as JSON
       tuckle hook                        read a hook event from stdin
+      tuckle reply                       used by a hook: wait for what you say next in the notch
       tuckle login on|off                start the notch app now and when you log in
       tuckle quit                        stop the notch app
     """
@@ -57,6 +58,7 @@ public enum CLICommand: Equatable {
             return .setup(agent.map { [$0] } ?? Agent.allCases, install: arguments.first == "setup")
         case "shell": return .shell
         case "ci": return .ci
+        case "reply": return .reply
         case "today": return .send(Message(.today))
         case "focus": return .send(try parseFocus(rest))
         case "ask": return try parseAsk(rest)
@@ -92,7 +94,9 @@ public enum CLICommand: Equatable {
             case "--title": message.title = value
             case "--detail": message.detail = value
             case "--project": message.project = value
-            case "--folder": message.project = projectName(for: value)
+            case "--folder":
+                message.project = projectName(for: value)
+                message.folder = value
             case "--url":
                 guard URL(string: value)?.scheme != nil else { throw UsageError(description: "not a URL: \(value)") }
                 message.url = value

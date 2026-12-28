@@ -9,7 +9,8 @@ final class NotchModel: ObservableObject {
     static let maxRecent = 3
     static let openWidth: CGFloat = 430
     static let margin: CGFloat = 10
-    static let wing: CGFloat = 84
+    static let workWing: CGFloat = 84
+    static let musicWing: CGFloat = 36
 
     enum Decision {
         case allow(Bool)
@@ -27,6 +28,8 @@ final class NotchModel: ObservableObject {
         /// One line about something that just changed.
         case alert(Activity)
         case approval(Approval)
+        /// You are writing to a finished session.
+        case reply(Activity)
         /// Everything, while the pointer is over the notch.
         case home
     }
@@ -49,6 +52,12 @@ final class NotchModel: ObservableObject {
     /// Measured by the view once it knows what it shows.
     @Published var contentHeight: CGFloat = 0
     var rowFrames: [String: CGRect] = [:]
+
+    /// Finished sessions that listen for a reply.
+    @Published private var waiters: [String: ReplyWaiter] = [:]
+    @Published private(set) var replyingTo: Activity?
+    /// What you have typed so far, kept when you look away.
+    @Published var drafts: [String: String] = [:]
 
     let media = MediaHelper()
     private let nextEventReader = NextEventReader()
@@ -83,17 +92,28 @@ final class NotchModel: ObservableObject {
     }
 
     var presentation: Presentation {
+        if let replyingTo { return .reply(replyingTo) }
         if let approval = approvals.first, hovering || showsApproval { return .approval(approval) }
         if hovering { return .home }
         if let activity = activities.first(where: { $0.id == alertID }) { return .alert(activity) }
         return .closed
     }
 
-    /// With nothing going on, the notch is just the notch.
+    /// With nothing going on and no music, the notch is just the notch.
     var showsWings: Bool {
-        fullScreen ? activities.contains { $0.state == .waiting } : !activities.isEmpty
+        fullScreen ? activities.contains { $0.state == .waiting } : !activities.isEmpty || isPlaying
     }
-    var width: CGFloat { notch.width + 2 * Self.wing }
+    /// A cover and moving bars need less room than a name.
+    var wing: CGFloat { activities.isEmpty ? Self.musicWing : Self.workWing }
+    var width: CGFloat { notch.width + 2 * wing }
+
+    var isPlaying: Bool { nowPlaying?.playing == true }
+    @Published private var walks = true
+    /// What walks along the top of the screen: anything whose progress is known.
+    var walkers: [Activity] {
+        guard walks, !fullScreen else { return [] }
+        return Array(activities.filter { ($0.expected != nil || $0.progress != nil) && $0.state != .waiting }.prefix(3))
+    }
 
     /// Size of the black shape. The window itself never resizes.
     var size: CGSize {
@@ -109,12 +129,15 @@ final class NotchModel: ObservableObject {
         switch message.command {
         case .push:
             let message = timed(message)
+            // The session is busy again, so it was answered elsewhere.
+            if message.state == .running, message.continues != true, let id = message.id { stopWaiting(for: id) }
             if board.push(message), let state = message.state, Settings.opensNotch(for: state) {
                 alert(message.id ?? "default", state)
             }
-        case .ask:
-            return Reply(error: "ask needs an open connection")
+        case .ask, .reply:
+            return Reply(error: "this needs an open connection")
         case .clear:
+            if let id = message.id { stopWaiting(for: id) }
             board.clear(id: message.id)
         case .list:
             return Reply(activities: activities)
@@ -215,6 +238,54 @@ final class NotchModel: ObservableObject {
         if approvals.isEmpty { showsApproval = false }
     }
 
+    // MARK: Replies
+
+    func canReply(to activity: Activity) -> Bool { waiters[activity.id] != nil }
+
+    func waitForReply(to id: String) -> ReplyWaiter {
+        stopWaiting(for: id)
+        let waiter = ReplyWaiter()
+        waiters[id] = waiter
+        return waiter
+    }
+
+    /// Called when a hook is gone. A newer one for the same session stays.
+    func forget(_ waiter: ReplyWaiter, for id: String) {
+        if waiters[id] === waiter { stopWaiting(for: id) }
+    }
+
+    private func stopWaiting(for id: String) {
+        waiters.removeValue(forKey: id)?.finish(nil)
+        if replyingTo?.id == id { replyingTo = nil }
+    }
+
+    func startReply(to activity: Activity) {
+        if canReply(to: activity) { replyingTo = activity }
+    }
+
+    func cancelReply() { replyingTo = nil }
+
+    func sendReply() {
+        guard let activity = replyingTo, let waiter = waiters.removeValue(forKey: activity.id),
+              let text = drafts.removeValue(forKey: activity.id) else { return cancelReply() }
+        waiter.finish(text)
+        replyingTo = nil
+        var message = Message(.push, id: activity.id, title: activity.title, detail: "Working", state: .running, project: activity.project)
+        message.topic = text
+        (message.url, message.app) = (activity.url, activity.app)
+        _ = handle(message)
+    }
+
+    func canFix(_ activity: Activity) -> Bool {
+        activity.fixLink != nil && NSWorkspace.shared.urlForApplication(withBundleIdentifier: Agent.claude.bundleID) != nil
+    }
+
+    /// Opens Claude in the project with the problem filled in. You still press Return there.
+    func fix(_ activity: Activity) {
+        if let link = activity.fixLink { NSWorkspace.shared.open(link) }
+        dismiss(activity.id)
+    }
+
     // MARK: Your actions
 
     /// `point` is measured from the top left of the open notch, or nil when the pointer is elsewhere.
@@ -249,6 +320,7 @@ final class NotchModel: ObservableObject {
     }
 
     func applySettings() {
+        walks = Settings.isOn(Settings.walk)
         if Settings.isOn(Settings.music) {
             media.start { [weak self] in self?.nowPlaying = $0 }
         } else {

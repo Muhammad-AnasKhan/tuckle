@@ -127,3 +127,46 @@ struct Artwork: View {
         .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
     }
 }
+
+/// Uses Core Animation, which runs outside the app and costs it no CPU.
+struct Equalizer: NSViewRepresentable {
+    func makeNSView(context: Context) -> EqualizerView { EqualizerView() }
+    func updateNSView(_ view: EqualizerView, context: Context) {}
+}
+
+final class EqualizerView: NSView {
+    private let bars = (0..<4).map { _ in CALayer() }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        for (bar, tint) in zip(bars, [0.45, 0.35, 0.5, 0.4]) {
+            bar.backgroundColor = NSColor(hue: tint, saturation: 0.45, brightness: 0.95, alpha: 1).cgColor
+            bar.cornerRadius = 1
+            layer?.addSublayer(bar)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let step = (bounds.width - 2) / CGFloat(bars.count - 1)
+        for (index, bar) in bars.enumerated() {
+            bar.bounds = CGRect(x: 0, y: 0, width: 2, height: bounds.height * [0.6, 1, 0.75, 0.9][index])
+            bar.position = CGPoint(x: 1 + CGFloat(index) * step, y: bounds.midY)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        for (bar, duration) in zip(bars, [0.42, 0.55, 0.36, 0.48]) {
+            let bounce = CABasicAnimation(keyPath: "transform.scale.y")
+            (bounce.fromValue, bounce.toValue, bounce.duration) = (0.3, 1, duration)
+            (bounce.autoreverses, bounce.repeatCount) = (true, .infinity)
+            bounce.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            bar.add(bounce, forKey: "bounce")
+        }
+    }
+}

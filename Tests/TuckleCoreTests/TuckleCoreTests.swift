@@ -193,7 +193,7 @@ final class TuckleCoreTests: XCTestCase {
             return groups.flatMap { ($0["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String } }
         }
         XCTAssertTrue(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
-        XCTAssertEqual(try commands("Stop"), ["mine", "'/a b/tuckle' hook"])
+        XCTAssertEqual(try commands("Stop"), ["mine", "'/a b/tuckle' hook", "'/a b/tuckle' reply"])
         XCTAssertEqual(try commands("PermissionRequest"), ["'/a b/tuckle' hook"])
         XCTAssertEqual(try read()["theme"] as? String, "dark")
         XCTAssertFalse(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
@@ -306,6 +306,33 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(Worklog(file: file).today(now: noon).count, 1)
         XCTAssertTrue(Worklog(file: file).today(now: noon + 86_400).isEmpty)
         XCTAssertEqual(hoursAndMinutes(7500), "2h 5m")
+    }
+
+    func testOnlySessionsSomeoneUsesWaitForAReply() {
+        let stop = Data(#"{"session_id":"s","hook_event_name":"Stop"}"#.utf8)
+        XCTAssertEqual(replyMessage(for: stop, entrypoint: "cli", agentPID: 7)?.id, "claude-s")
+        XCTAssertNotNil(replyMessage(for: stop, entrypoint: "claude-desktop", agentPID: nil))
+        // A script that runs claude -p would hang until the hook ends.
+        for entrypoint in ["sdk-cli", "sdk-ts", "", nil] { XCTAssertNil(replyMessage(for: stop, entrypoint: entrypoint, agentPID: nil)) }
+        XCTAssertTrue(replyText("now add tests").contains("now add tests"))
+    }
+
+    func testFixLink() throws {
+        func failed(_ id: String, title: String, folder: String?) throws -> Activity {
+            var store = ActivityStore()
+            var message = Message(.push, id: id, title: title, detail: "exit 1", state: .error, project: "shop")
+            message.folder = folder
+            _ = store.push(message, now: start)
+            return store.activities[0]
+        }
+        let link = try XCTUnwrap(failed("run-1", title: "npm test -- --grep 'a+b & c'", folder: "/work/my shop").fixLink)
+        let query = try XCTUnwrap(URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(link.scheme, "claude")
+        XCTAssertEqual(query.first { $0.name == "folder" }?.value, "/work/my shop")
+        XCTAssertTrue(try XCTUnwrap(query.first { $0.name == "q" }?.value).contains("npm test -- --grep 'a+b & c'"))
+        XCTAssertFalse(link.absoluteString.contains("+"))
+        XCTAssertNil(try failed("run-1", title: "x", folder: nil).fixLink)
+        XCTAssertNil(try failed("claude-1", title: "x", folder: "/work").fixLink)
     }
 
     func testOrigin() {

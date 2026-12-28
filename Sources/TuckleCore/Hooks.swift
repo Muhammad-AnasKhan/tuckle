@@ -130,3 +130,34 @@ private func log(of agentID: String?, session: String) -> String {
     guard let agentID else { return session }
     return (session as NSString).deletingPathExtension + "/subagents/agent-\(agentID).jsonl"
 }
+
+/// Lets a session that just finished listen for a reply, or nil for one that nobody is sitting at.
+/// A script that runs `claude -p` would wait for this hook, so only sessions known to be interactive count.
+public func replyMessage(for json: Data, entrypoint: String?, agentPID: Int32?) -> Message? {
+    guard ["cli", "claude-desktop"].contains(entrypoint),
+          let event = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+          let session = event["session_id"] as? String, event["hook_event_name"] as? String == "Stop" else { return nil }
+    return Message(.reply, id: "claude-\(session)", pid: agentPID)
+}
+
+/// What Claude reads when you reply from the notch.
+public func replyText(_ reply: String) -> String {
+    "The user answered your last message through Tuckle, the notch app they use with you. Their message:\n\n\(reply)\n"
+}
+
+extension Activity {
+    /// A new Claude session that already knows what went wrong, or nil when there is nothing to fix.
+    public var fixLink: URL? {
+        guard state == .error, let folder, !Agent.allCases.contains(where: { id.hasPrefix($0.rawValue + "-") }) else { return nil }
+        let prompt = isCI ? "The GitHub Actions run for the latest commit failed: \(url ?? "see gh run list"). Find out why and fix it."
+            : "This command just failed\(detail.map { " with \($0)" } ?? ""):\n\n\(title)\n\nRun it again, find out why it fails, and fix it."
+        var link = URLComponents()
+        link.scheme = "claude"
+        link.host = "code"
+        link.path = "/new"
+        link.queryItems = [URLQueryItem(name: "folder", value: folder), URLQueryItem(name: "q", value: prompt)]
+        // A plus would be read as a space.
+        link.percentEncodedQuery = link.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return link.url
+    }
+}

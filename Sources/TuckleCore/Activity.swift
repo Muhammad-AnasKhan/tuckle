@@ -16,7 +16,7 @@ public enum ActivityState: String, Codable, CaseIterable, Sendable {
 
 /// One JSON line sent from the CLI to the app. Omitted fields keep their current value.
 public struct Message: Codable, Equatable, Sendable {
-    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask, focus, today }
+    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask, reply, focus, today }
 
     public static let focusID = "focus"
     /// Starts the id of a question from a script.
@@ -110,6 +110,8 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
     public var topic: String?
     public var project: String?
     public var expected: Double?
+    /// Where it ran, so that something can be done about it there.
+    public var folder: String?
 
     /// 0...0.97 while it runs, or nil without an estimate. Never full, because an estimate can be wrong.
     public func estimatedProgress(at now: Date = Date()) -> Double? {
@@ -156,6 +158,7 @@ public struct ActivityStore: Equatable {
         activity.topic = message.topic ?? activity.topic
         activity.project = message.project ?? activity.project
         activity.expected = message.expected ?? activity.expected
+        activity.folder = message.folder ?? activity.folder
         activity.startedAt = message.startedAt ?? activity.startedAt
         if let step = message.step { activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3)) }
         activity.url = message.url ?? activity.url

@@ -31,7 +31,8 @@ public enum HookSetup {
             hooks[event] = kept.isEmpty ? nil : kept
         }
         if install {
-            let command = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' hook" + (agent == .claude ? "" : " \(agent.rawValue)")
+            let program = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))'"
+            let command = program + " hook" + (agent == .claude ? "" : " \(agent.rawValue)")
             for event in agent.events {
                 // A request waits for you. Everything else is over in milliseconds.
                 let timeout = event == "PermissionRequest" ? Approval.timeLimit + 60 : event == "Interrupt" ? 3 : 5
@@ -39,12 +40,18 @@ public enum HookSetup {
                 hooks[event] = (hooks[event] as? [Any] ?? []) + [group]
             }
         }
+        if install, agent == .claude {
+            // Runs in the background after a turn, and wakes the session when you reply.
+            let handler: [String: Any] = ["type": "command", "command": "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' reply",
+                                          "asyncRewake": true, "timeout": Approval.timeLimit + 60]
+            hooks["Stop"] = (hooks["Stop"] as? [Any] ?? []) + [["hooks": [handler]]]
+        }
         settings["hooks"] = hooks.isEmpty ? nil : hooks
         return settings
     }
 
     private static func isOurs(_ handler: [String: Any]) -> Bool {
-        (handler["command"] as? String)?.range(of: #"(^|/)tuckle'? hook( \w+)?$"#, options: .regularExpression) != nil
+        (handler["command"] as? String)?.range(of: #"(^|/)tuckle'? (hook( \w+)?|reply)$"#, options: .regularExpression) != nil
     }
 
     /// Rewrites the agent's file, keeping a copy of the original next to it. Returns false if nothing had to change.

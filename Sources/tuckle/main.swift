@@ -85,6 +85,14 @@ do {
         }
     case .ci:
         followCI()
+    case .reply:
+        let environment = ProcessInfo.processInfo.environment
+        guard let message = replyMessage(for: FileHandle.standardInput.readDataToEndOfFile(), entrypoint: environment["CLAUDE_CODE_ENTRYPOINT"],
+                                         agentPID: environment["CLAUDE_PID"].flatMap(Int32.init)),
+              let text = (try? TuckleSocket.send(message, timeout: Approval.timeLimit + 30))?.text else { exit(0) }
+        // Claude Code wakes the session for exit code 2, and shows it what is on stderr.
+        FileHandle.standardError.write(Data(replyText(text).utf8))
+        exit(2)
     case .shell:
         print(shellIntegration(executable: Bundle.main.executableURL.map(lastingPath) ?? "tuckle"))
     case let .run(title, command):

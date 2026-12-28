@@ -40,25 +40,29 @@ struct NotchView: View {
         HStack(spacing: 0) {
             Group {
                 if let activity = model.current {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         SourceIcon(activity: activity, size: 16)
-                        Text(activity.name).foregroundStyle(.white.opacity(0.9)).truncationMode(.tail)
+                        GlidingText(text: activity.name, width: model.wing - 32).foregroundStyle(.white.opacity(0.9))
                     }
                     .id(activity.id)
                     .transition(.opacity)
+                } else if let track = model.nowPlaying, model.isPlaying {
+                    Artwork(data: track.artwork, size: 18)
                 }
             }
-            .frame(width: NotchModel.wing - 14, alignment: .leading)
-            .padding(.leading, 12)
-            .padding(.trailing, 2)
+            .frame(width: model.wing - 11, alignment: .leading)
+            .padding(.leading, 11)
             Spacer(minLength: 0)
             Group {
-                if let urgent = model.activities.first {
-                    Text("\(model.projects.count)").foregroundStyle(urgent.state.color).contentTransition(.numericText())
+                HStack(spacing: 8) {
+                    if model.isPlaying { Equalizer().frame(width: 12, height: 11) }
+                    if let urgent = model.activities.first {
+                        Text("\(model.projects.count)").foregroundStyle(urgent.state.color).contentTransition(.numericText())
+                    }
                 }
             }
-            .frame(width: NotchModel.wing - 14, alignment: .trailing)
-            .padding(.trailing, 14)
+            .frame(width: model.wing - 12, alignment: .trailing)
+            .padding(.trailing, 12)
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
         .lineLimit(1)
@@ -72,6 +76,9 @@ struct NotchView: View {
                 case .closed: EmptyView()
                 case let .alert(activity): AlertCard(activity: activity)
                 case let .approval(approval): request(approval).id(approval.id)
+                case let .reply(activity):
+                    ReplyCard(activity: activity, draft: Binding { model.drafts[activity.id] ?? "" } set: { model.drafts[activity.id] = $0 },
+                              send: model.sendReply, cancel: model.cancelReply)
                 case .home: home
                 }
             }
@@ -105,6 +112,7 @@ struct NotchView: View {
                 VStack(spacing: 0) {
                     HeroCard(activity: group.lead, hovering: model.pointedID == group.lead.id, open: { model.open(group.lead) },
                              dismiss: { model.dismiss(group.lead.id) })
+                        .overlay(alignment: .bottomTrailing) { action(for: group.lead).padding(12) }
                         .modifier(ReportsFrame(id: group.lead.id))
                     if !group.rest.isEmpty {
                         Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 12)
@@ -114,9 +122,9 @@ struct NotchView: View {
                 .modifier(Glow(color: group.lead.state.glow))
             } else {
                 HStack(spacing: 14) {
-                    Turtle(mood: .asleep)
+                    Turtle(mood: model.isPlaying ? .dancing : .asleep)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                        Text(model.isPlaying ? "Enjoying this one" : "All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                         if let today = model.todaySummary {
                             Text(today).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
                         }
@@ -148,6 +156,7 @@ struct NotchView: View {
                 if !model.others.isEmpty { divider } else { Color.clear.frame(height: 6) }
                 ForEach(model.recent) { group in
                     ForEach([group.lead] + group.rest) { activity in
+                        HStack(spacing: 0) {
                         Button { model.open(activity) } label: {
                             QuietRow(title: activity.id == group.lead.id ? activity.name : nil,
                                      detail: activity.agent == nil ? activity.subject ?? activity.detail : activity.detail,
@@ -156,6 +165,8 @@ struct NotchView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        action(for: activity).padding(.trailing, 10)
+                        }
                     }
                 }
             }
@@ -169,10 +180,20 @@ struct NotchView: View {
         .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
     }
 
+    /// What you can do about a result, if anything.
+    @ViewBuilder private func action(for activity: Activity) -> some View {
+        if model.canReply(to: activity) {
+            Pill(title: "Reply") { model.startReply(to: activity) }
+        } else if model.canFix(activity) {
+            Pill(title: "Fix it") { model.fix(activity) }
+        }
+    }
+
     private func nested(_ activities: [Activity]) -> some View {
         ForEach(activities) { activity in
             NestedRow(activity: activity, hovering: model.pointedID == activity.id, open: { model.open(activity) },
                       dismiss: { model.dismiss(activity.id) })
+                .overlay(alignment: .trailing) { action(for: activity).padding(.trailing, 44) }
                 .modifier(ReportsFrame(id: activity.id))
         }
     }
@@ -187,6 +208,7 @@ struct NotchView: View {
         ActivityRow(activity: activity, hovering: model.pointedID == activity.id, open: { model.open(activity) },
                     dismiss: { model.dismiss(activity.id) })
             .frame(height: 34)
+            .overlay(alignment: .trailing) { action(for: activity).padding(.trailing, 54) }
             .modifier(ReportsFrame(id: activity.id))
     }
 }

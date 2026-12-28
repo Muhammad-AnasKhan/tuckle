@@ -20,6 +20,7 @@ func followCI() {
            var message = ciMessage(for: runs, commit: commit, project: project) {
             seen = true
             message.pid = getpid()
+            message.folder = FileManager.default.currentDirectoryPath
             message.startedAt = started
             if message != sent {
                 // The app was quit, so nobody is watching.

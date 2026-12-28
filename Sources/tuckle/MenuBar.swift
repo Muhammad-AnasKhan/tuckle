@@ -30,6 +30,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         addSetting("Approve Claude Requests Here", Settings.approvals, to: menu)
         addSetting("Follow CI After a Push", Settings.ci, to: menu)
         addSetting("Play Sounds", Settings.sounds, to: menu)
+        addSetting("Let the Turtle Walk", Settings.walk, to: menu)
         addSetting("Show Music", Settings.music, to: menu)
         addSetting("Show Next Event", Settings.nextEvent, to: menu)
         add("Open at Login", #selector(toggleLogin), isOn: LoginItem.isOn, to: menu)

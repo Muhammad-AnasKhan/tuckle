@@ -1,0 +1,114 @@
+import AppKit
+import SwiftUI
+import TuckleCore
+
+/// Turtles on their way home to the notch. How far each has come is how far its work is.
+///
+/// Work can take an hour, so his steps are drawn once and Core Animation plays them, which costs the app nothing.
+final class WalkView: NSView {
+    static let turtleWidth: CGFloat = 30
+    static let turtleHeight: CGFloat = (turtleWidth * 78 / 112).rounded(.up)
+    private static let margin: CGFloat = 8
+
+    private var turtles: [String: (layer: CALayer, seen: Activity)] = [:]
+    private static var drawings: [Turtle.Mood: [CGImage]] = [:]
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ walkers: [Activity]) {
+        for (id, turtle) in turtles where !walkers.contains(where: { $0.id == id }) {
+            turtles[id] = nil
+            turtle.layer.removeFromSuperlayer()
+        }
+        for activity in walkers {
+            if let seen = turtles[activity.id]?.seen, seen.state == activity.state, seen.progress == activity.progress,
+               seen.expected == activity.expected, seen.startedAt == activity.startedAt { continue }
+            let layer = turtles[activity.id]?.layer ?? addTurtle()
+            let isNew = turtles[activity.id] == nil
+            turtles[activity.id] = (layer, activity)
+            step(layer, activity.state == .error ? .dizzy : activity.state == .success ? .happy : .walking)
+            move(layer, activity, isNew: isNew)
+        }
+    }
+
+    private func addTurtle() -> CALayer {
+        let new = CALayer()
+        new.anchorPoint = .zero
+        new.bounds = CGRect(x: 0, y: 0, width: Self.turtleWidth, height: Self.turtleHeight)
+        new.contentsGravity = .resizeAspect
+        layer?.addSublayer(new)
+        return new
+    }
+
+    private func step(_ layer: CALayer, _ mood: Turtle.Mood) {
+        let images = Self.images(of: mood)
+        layer.contents = images.first
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let steps = CAKeyframeAnimation(keyPath: "contents")
+        steps.values = images
+        steps.calculationMode = .discrete
+        steps.duration = mood.cycle
+        steps.repeatCount = .infinity
+        steps.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+        layer.add(steps, forKey: "steps")
+    }
+
+    private func move(_ layer: CALayer, _ activity: Activity, isNew: Bool) {
+        func x(_ part: Double) -> CGFloat { Self.margin + (bounds.width - Self.turtleWidth - Self.margin) * part }
+        let here = layer.presentation()?.position.x ?? layer.position.x
+        let now = x(activity.walked(at: Date()))
+        var target = now, time = 0.6
+        if activity.state == .running, activity.progress == nil, let left = activity.estimatedTimeLeft() {
+            (target, time) = (x(0.97), left)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.position = CGPoint(x: target, y: 0)
+        CATransaction.commit()
+        let walk = CABasicAnimation(keyPath: "position.x")
+        walk.fromValue = isNew || time > 0.6 ? now : here
+        walk.toValue = target
+        walk.duration = time
+        // He covers a point or two per second, so there is no need for the screen's full speed.
+        if time > 0.6 { walk.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12) }
+        layer.add(walk, forKey: "walk")
+    }
+
+    private static func images(of mood: Turtle.Mood) -> [CGImage] {
+        if let known = drawings[mood] { return known }
+        let count = 10
+        let images = (0..<count).compactMap { index -> CGImage? in
+            let renderer = ImageRenderer(content: Turtle(mood: mood, width: turtleWidth, frozenAt: mood.cycle * Double(index) / Double(count)))
+            renderer.scale = 2
+            return renderer.cgImage
+        }
+        drawings[mood] = images
+        return images
+    }
+}
+
+private extension Turtle.Mood {
+    /// Seconds until he is back where he started
+    var cycle: Double {
+        switch self {
+        case .walking: 2 * .pi / 7
+        case .happy: .pi / 5
+        default: 2 * .pi / 3
+        }
+    }
+}
+
+extension Activity {
+    /// 0 when it starts, 1 at the notch.
+    func walked(at now: Date) -> Double {
+        if state == .success { return 1 }
+        if let progress { return progress }
+        guard let expected, expected > 0 else { return 0 }
+        return min(max((finishedAt ?? now).timeIntervalSince(startedAt) / expected, 0), 0.97)
+    }
+}

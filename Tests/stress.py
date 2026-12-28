@@ -206,6 +206,23 @@ subprocess.run([TUCKLE, "focus", "stop"], env=ENV)
 check("a focus session runs next to work, and stops", focusing.get("focus") == "running" and [a["id"] for a in activities()] == ["claude-s"])
 clear()
 
+# Sessions that wait for a reply
+def start_reply(entrypoint):
+    waiting = subprocess.Popen([TUCKLE, "reply"], env=dict(ENV, CLAUDE_CODE_ENTRYPOINT=entrypoint), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    waiting.stdin.write(b'{"session_id":"s","hook_event_name":"Stop"}')
+    waiting.stdin.close()
+    return waiting
+
+
+check("a script's session never waits for a reply", ends(start_reply("sdk-cli"), 1))
+first, second = start_reply("cli"), None
+time.sleep(0.4)
+second = start_reply("cli")
+check("a newer wait replaces the older one", ends(first, 1) and first.returncode == 0 and second.poll() is None)
+hook("UserPromptSubmit", prompt="I answered in Claude")
+check("answering in Claude ends the wait, silently", ends(second, 1) and second.returncode == 0 and not second.stderr.read())
+clear()
+
 # Freezes and crashes
 os.kill(app.pid, signal.SIGSTOP)
 code, output, took = hook("PreToolUse", tool_name="Read", tool_input={})

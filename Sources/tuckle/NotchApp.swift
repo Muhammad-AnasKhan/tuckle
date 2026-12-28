@@ -11,10 +11,13 @@ final class NotchApp {
     private static let isHidden = ProcessInfo.processInfo.environment["TUCKLE_HIDDEN"] != nil
 
     private let model = NotchModel()
-    private let panel: NSPanel
+    private let panel: NotchPanel
     /// Sits under the panel and notices the pointer arriving. Watching every mouse move would cost CPU all day.
-    private let sensor: NSPanel
+    private let sensor: NotchPanel
+    /// The strip under the menu bar that the turtle walks along
+    private let walk: NotchPanel
     private var modelChanges: AnyCancellable?
+    private var replies: AnyCancellable?
     private var hoverTimer: Timer?
     private var menuBar: MenuBar?
 
@@ -25,7 +28,16 @@ final class NotchApp {
         shared = notchApp
         let model = notchApp.model
         try TuckleSocket.serve { message, isConnected in
-            message.command == .ask ? answer(message, model, isConnected) : onMain { model.handle(message) }
+            switch message.command {
+            case .ask: return answer(message, model, isConnected)
+            case .reply:
+                guard let id = message.id else { return Reply() }
+                let waiter = onMain { model.waitForReply(to: id) }
+                let text = waiter.wait(isConnected: isConnected)
+                onMain { model.forget(waiter, for: id) }
+                return Reply(text: text)
+            default: return onMain { model.handle(message) }
+            }
         }
         if !isHidden {
             model.applySettings()
@@ -78,6 +90,9 @@ final class NotchApp {
         panel.ignoresMouseEvents = true
         sensor = Self.makePanel(level: .mainMenu + 2)
         sensor.backgroundColor = NSColor.black.withAlphaComponent(0.01) // fully clear windows get no events
+        walk = Self.makePanel(level: .mainMenu + 1)
+        walk.ignoresMouseEvents = true
+        walk.contentView = WalkView(frame: .zero)
         let host = FirstClickHostingView(rootView: NotchView(model: model))
         host.sizingOptions = []
         panel.contentView = host
@@ -92,13 +107,27 @@ final class NotchApp {
         sensor.contentView = HoverView { [weak self] in self?.updateHover() }
         // objectWillChange fires before the change, so look again once it has happened.
         modelChanges = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateSensor() }
+            MainActor.assumeIsolated {
+                self?.updateSensor()
+                self?.updateWalk()
+            }
+        }
+        // Typing needs the keyboard, which the notch otherwise never takes from the app you are in.
+        replies = model.$replyingTo.map { $0 != nil }.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] isReplying in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.panel.takesKeyboard = isReplying
+                if isReplying { self.panel.makeKey() } else if self.panel.isKeyWindow { self.panel.orderFrontRegardless(); self.panel.resignKey() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.cancelReply() } // you clicked elsewhere, and the draft is kept
         }
         updateSensor()
     }
 
-    private static func makePanel(level: NSWindow.Level) -> NSPanel {
-        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: windowSize),
+    private static func makePanel(level: NSWindow.Level) -> NotchPanel {
+        let panel = NotchPanel(contentRect: CGRect(origin: .zero, size: windowSize),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = level
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -130,6 +159,17 @@ final class NotchApp {
         if hidden != model.fullScreen { model.fullScreen = hidden }
     }
 
+    /// Only there while someone is walking, so it costs nothing otherwise.
+    private func updateWalk() {
+        let walkers = model.walkers
+        (walk.contentView as? WalkView)?.show(walkers)
+        if walkers.isEmpty {
+            walk.orderOut(nil)
+        } else if !walk.isVisible {
+            walk.orderFrontRegardless()
+        }
+    }
+
     /// Keeps the sensor exactly as big as the black shape.
     private func updateSensor() {
         let frame = shapeFrame
@@ -157,6 +197,10 @@ final class NotchApp {
         panel.setFrame(CGRect(x: screen.frame.midX - Self.windowSize.width / 2,
                               y: screen.frame.maxY - Self.windowSize.height,
                               width: Self.windowSize.width, height: Self.windowSize.height), display: true)
+        // From the left edge to the notch, with his feet on the line below the menu bar
+        let height = WalkView.turtleHeight + 1
+        walk.setFrame(CGRect(x: screen.frame.minX, y: screen.frame.maxY - model.notch.height - height,
+                             width: screen.frame.width / 2 - model.notch.width / 2 - 6, height: height), display: true)
     }
 
     private func updateHover(dwelled: Bool = false) {
@@ -184,6 +228,12 @@ final class NotchApp {
             MainActor.assumeIsolated { self?.updateHover() }
         } : nil
     }
+}
+
+/// Only becomes the key window while you type a reply.
+private final class NotchPanel: NSPanel {
+    var takesKeyboard = false
+    override var canBecomeKey: Bool { takesKeyboard }
 }
 
 private final class HoverView: NSView {

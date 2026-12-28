@@ -14,7 +14,7 @@ For Claude Code sessions you see each step as it happens. A small turtle walks w
 
 It also shows what's playing, with previous, play/pause and next buttons.
 
-With nothing going on, the notch is just the notch. While something runs, its app icon and project sit on one side and the number of active projects on the other. Hover to see music, what is running in each project, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. If something still needs you after 8 seconds, it appears anyway. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
+With nothing going on and no music, the notch is just the notch. While something runs, its app icon and project sit on one side and the number of active projects on the other. Hover to see music, what is running in each project, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. If something still needs you after 8 seconds, it appears anyway. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
 
 Click an activity to go back to where it is running. In Warp and the Claude desktop app that is the exact tab or session; elsewhere it is the app. Use `--url` to open something else, such as a CI run.
 
@@ -61,6 +61,16 @@ eval "$(tuckle shell)"
 Editors, shells and servers such as `npm run dev` are skipped. Set `TUCKLE_AFTER` (seconds) or `TUCKLE_IGNORE` (a pattern) before that line to change this.
 
 Tuckle remembers how long each command took in each project, so the next time it can say how long is left. It keeps the last five times on your Mac under a hash of the command, never the command itself.
+
+## Reply and fix from the notch
+
+When a Claude Code session finishes, hover and press **Reply** to tell it what to do next. It carries on without you going back to it. This uses a background hook that `tuckle setup` adds, and it leaves scripts that run `claude -p` alone. Claude gets your reply as a note from that hook, not as a message typed by you, so it may still ask you to confirm something important in Claude itself.
+
+When a command or CI run fails, **Fix it** opens Claude in that project with the problem filled in. You read it and press Return. Needs the Claude desktop app.
+
+## The turtle
+
+Anything whose progress is known gets a turtle that walks along the top of your screen. He starts at the left edge and is home when it's done. While music plays, the cover and moving bars sit beside the notch, and he dances when you hover. Both can be turned off in the menu.
 
 ## Ask from a script
 
