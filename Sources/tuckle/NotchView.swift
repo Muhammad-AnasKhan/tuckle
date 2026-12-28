@@ -54,7 +54,7 @@ struct NotchView: View {
             Spacer(minLength: 0)
             Group {
                 if let urgent = model.activities.first {
-                    Text("\(model.activities.count)").foregroundStyle(urgent.state.color).contentTransition(.numericText())
+                    Text("\(model.projects.count)").foregroundStyle(urgent.state.color).contentTransition(.numericText())
                 }
             }
             .frame(width: NotchModel.wing - 14, alignment: .trailing)
@@ -101,21 +101,40 @@ struct NotchView: View {
 
     private var home: some View {
         VStack(spacing: 0) {
-            if let hero = model.current {
-                HeroCard(activity: hero, hovering: model.pointedID == hero.id, open: { model.open(hero) },
-                         dismiss: { model.dismiss(hero.id) })
-                    .modifier(ReportsFrame(id: hero.id))
+            if let group = model.projects.first {
+                VStack(spacing: 0) {
+                    HeroCard(activity: group.lead, hovering: model.pointedID == group.lead.id, open: { model.open(group.lead) },
+                             dismiss: { model.dismiss(group.lead.id) })
+                        .modifier(ReportsFrame(id: group.lead.id))
+                    if !group.rest.isEmpty {
+                        Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.horizontal, 12)
+                        nested(group.rest).padding(.horizontal, 12).padding(.vertical, 4)
+                    }
+                }
+                .modifier(Glow(color: group.lead.state.glow))
             } else {
                 HStack(spacing: 14) {
                     Turtle(mood: .asleep)
-                    Text("All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                        if let today = model.todaySummary {
+                            Text(today).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
+                        }
+                    }
                     Spacer(minLength: 0)
                 }
                 .padding(12)
                 .modifier(Glow(color: nil))
             }
             if !model.others.isEmpty {
-                VStack(spacing: 0) { ForEach(model.others, content: row) }.padding(.top, 4)
+                VStack(spacing: 0) {
+                    ForEach(model.others) { group in
+                        row(group.lead)
+                        // Under the project's name
+                        nested(group.rest).padding(.leading, 37).padding(.trailing, 10)
+                    }
+                }
+                .padding(.top, 4)
             }
             if model.hiddenCount > 0 {
                 Text("\(model.hiddenCount) more").font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)).frame(height: 20)
@@ -127,14 +146,17 @@ struct NotchView: View {
             }
             if !model.recent.isEmpty {
                 if !model.others.isEmpty { divider } else { Color.clear.frame(height: 6) }
-                ForEach(model.recent) { activity in
-                    Button { model.open(activity) } label: {
-                        QuietRow(title: activity.name, detail: activity.agent == nil ? activity.subject ?? activity.detail : activity.detail,
-                                 time: { ago($0.timeIntervalSince(activity.finishedAt ?? $0)) }) {
-                            SourceIcon(activity: activity, size: 15).opacity(0.8)
+                ForEach(model.recent) { group in
+                    ForEach([group.lead] + group.rest) { activity in
+                        Button { model.open(activity) } label: {
+                            QuietRow(title: activity.id == group.lead.id ? activity.name : nil,
+                                     detail: activity.agent == nil ? activity.subject ?? activity.detail : activity.detail,
+                                     time: { ago($0.timeIntervalSince(activity.finishedAt ?? $0)) }) {
+                                SourceIcon(activity: activity, size: 15).opacity(0.8)
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             if let event = model.nextEvent {
@@ -145,6 +167,14 @@ struct NotchView: View {
             }
         }
         .onPreferenceChange(RowFrames.self) { model.rowFrames = $0 }
+    }
+
+    private func nested(_ activities: [Activity]) -> some View {
+        ForEach(activities) { activity in
+            NestedRow(activity: activity, hovering: model.pointedID == activity.id, open: { model.open(activity) },
+                      dismiss: { model.dismiss(activity.id) })
+                .modifier(ReportsFrame(id: activity.id))
+        }
     }
 
     private var divider: some View {
@@ -163,7 +193,8 @@ struct NotchView: View {
 
 /// A smaller, dimmer line for things that are over or still to come.
 private struct QuietRow<Icon: View>: View {
-    let title: String
+    /// Left out when the line above belongs to the same project.
+    let title: String?
     let detail: String?
     let time: (Date) -> String
     @ViewBuilder let icon: Icon
@@ -171,7 +202,7 @@ private struct QuietRow<Icon: View>: View {
     var body: some View {
         HStack(spacing: 9) {
             icon.frame(width: 18)
-            Text(title).foregroundStyle(.white.opacity(0.75)).layoutPriority(1)
+            if let title { Text(title).foregroundStyle(.white.opacity(0.75)).layoutPriority(1) }
             if let detail { Text(detail).foregroundStyle(.white.opacity(0.4)) }
             Spacer(minLength: 0)
             TimelineView(.everyMinute) { Text(time($0.date)).foregroundStyle(.white.opacity(0.4)).monospacedDigit() }

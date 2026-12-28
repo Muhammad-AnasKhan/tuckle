@@ -129,7 +129,7 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual((input["questions"] as? [[String: String]])?.first?["header"], "DB")
     }
 
-    func testStepsAndChanges() throws {
+    func testSteps() throws {
         func step(_ tool: String, _ input: String) -> Step? {
             messageForHook(Data(#"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8))?.step
         }
@@ -137,12 +137,7 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(step("Bash", #"{"command":"npm test\nls"}"#), Step(kind: .run, text: "npm test"))
         XCTAssertEqual(step("mcp__github__list_issues", "{}"), Step(kind: .other, text: "list issues"))
         XCTAssertNil(step("AskUserQuestion", "{}"))
-        let change = try XCTUnwrap(step("Edit", #"{"file_path":"/a/b.ts","old_string":"a\nx\ny\nc","new_string":"a\nz\nc"}"#)?.change)
-        XCTAssertEqual([change.added, change.removed], [1, 2])
-        XCTAssertEqual(change.lines.map(\.text), ["x", "y", "z"])
-        XCTAssertEqual(change.lines.map(\.added), [false, false, true])
-        let long = Change(from: (1...9).map { "o\($0)" }.joined(separator: "\n"), to: (1...9).map { "n\($0)" }.joined(separator: "\n"))
-        XCTAssertEqual(long.lines.map(\.text), ["o1", "o2", "o3", "n1", "n2", "n3"])
+        XCTAssertEqual(step("Edit", #"{"file_path":"/a/b.ts","old_string":"a","new_string":"b"}"#), Step(kind: .edit, text: "b.ts"))
 
         var store = ActivityStore()
         for name in ["1", "2", "3", "4"] { _ = store.push(Message(.push, step: Step(kind: .read, text: name)), now: start) }
@@ -182,7 +177,6 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(message.id, "codex-s")
         XCTAssertEqual(message.title, "Codex · shop")
         XCTAssertEqual(message.step?.text, "a.ts and 1 more")
-        XCTAssertEqual(message.step?.change.map { [$0.added, $0.removed] }, [2, 1])
         XCTAssertEqual(try CLICommand.parse(["hook", "codex"]), .hook(.codex))
     }
 
@@ -280,6 +274,38 @@ final class TuckleCoreTests: XCTestCase {
         func path(_ path: String) -> String { lastingPath(for: URL(fileURLWithPath: path)) }
         XCTAssertEqual(path("/opt/homebrew/Cellar/tuckle/0.1.0/bin/tuckle"), "/opt/homebrew/opt/tuckle/bin/tuckle")
         XCTAssertEqual(path("/Users/me/.local/bin/tuckle"), "/Users/me/.local/bin/tuckle")
+    }
+
+    func testParseAskAndFocus() throws {
+        guard case let .ask(plain, nil) = try CLICommand.parse(["ask", "Deploy?"]) else { return XCTFail() }
+        XCTAssertEqual(plain.options.map(\.label), ["Yes", "No"])
+        XCTAssertNil(plain.printsAnswer)
+        guard case let .ask(choice, 30) = try CLICommand.parse(["ask", "Where?", "--options", "dev, prod", "--timeout", "30"]) else { return XCTFail() }
+        XCTAssertEqual(choice.options.map(\.label), ["dev", "prod"])
+        XCTAssertEqual(choice.printsAnswer, true)
+        XCTAssertEqual(try CLICommand.parse(["focus", "stop"]), .send(Message(.clear, id: "focus")))
+        for bad in [["ask"], ["ask", "--options", "a"], ["ask", "q", "--options", "a,a"], ["ask", "q", "--timeout", "0"], ["focus", "0"], ["focus", "x"], ["focus", "5", "6"]] {
+            XCTAssertThrowsError(try CLICommand.parse(bad), "\(bad)")
+        }
+    }
+
+    func testWorklog() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("worklog-\(getpid()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let noon = Calendar.current.startOfDay(for: start) + 12 * 3600
+        var store = ActivityStore()
+        for (id, project, state) in [("claude-1", "shop", ActivityState.running), ("t", "shop", .running), ("ci-1", "web", .running), ("claude-2", "docs", .waiting)] {
+            _ = store.push(Message(.push, id: id, state: state, project: project), now: noon)
+        }
+        var log = Worklog(file: file)
+        for second in 0...120 { log.tick(store.activities, now: noon + Double(second)) }
+        log.tick(store.activities, now: noon + 4000) // the Mac slept
+        XCTAssertEqual(log.today(now: noon).map(\.project), ["shop"])
+        XCTAssertEqual(log.today(now: noon)[0].seconds, 120, accuracy: 0.01)
+        log.save(now: noon)
+        XCTAssertEqual(Worklog(file: file).today(now: noon).count, 1)
+        XCTAssertTrue(Worklog(file: file).today(now: noon + 86_400).isEmpty)
+        XCTAssertEqual(hoursAndMinutes(7500), "2h 5m")
     }
 
     func testOrigin() {

@@ -112,18 +112,46 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(board.current?.id, "claude-c")
     }
 
-    func testRowsKeepTheirPlace() {
+    private func activity(_ id: String, _ project: String, _ state: ActivityState = .running) -> Message {
+        Message(.push, id: id, title: id, state: state, project: project)
+    }
+
+    func testProjectsKeepTheirPlace() {
         var board = Board()
         board.isHeld = true
-        for (offset, session) in ["a", "b", "c", "d"].enumerated() {
-            _ = board.push(event("UserPromptSubmit", session: session), now: start + Double(offset))
+        for (offset, id) in ["a", "b", "c", "d"].enumerated() { _ = board.push(activity(id, id), now: start + Double(offset)) }
+        for (offset, id) in ["d", "b", "c", "b", "d"].enumerated() {
+            _ = board.push(activity(id, id), now: start + 10 + Double(offset))
+            XCTAssertEqual(board.projects.map(\.id), ["a", "b", "c", "d"])
         }
-        for (offset, session) in ["d", "b", "c", "b", "d"].enumerated() {
-            _ = board.push(event("PreToolUse", session: session, #""tool_name":"Read","tool_input":{}"#), now: start + 10 + Double(offset))
-            XCTAssertEqual(board.others.map(\.id), ["claude-b", "claude-c", "claude-d"])
-        }
-        _ = board.push(event("StopFailure", session: "d"), now: start + 20)
-        XCTAssertEqual(board.others.map(\.id), ["claude-d", "claude-b", "claude-c"], "but what went wrong comes first")
+        _ = board.push(activity("d", "d", .error), now: start + 20)
+        XCTAssertEqual(board.projects.map(\.id), ["a", "d", "b", "c"], "but what went wrong comes first")
+    }
+
+    func testCIBelongsToItsProject() {
+        var board = Board()
+        _ = board.push(activity("ci-1", "shop"), now: start)
+        XCTAssertEqual(board.current?.id, "ci-1", "alone, it leads")
+        _ = board.push(activity("claude-1", "shop"), now: start + 1)
+        XCTAssertEqual(board.current?.id, "claude-1", "your own work takes over at once")
+        _ = board.push(activity("ci-2", "web"), now: start + 11)
+        for second in 12..<40 { _ = board.push(activity("ci-1", "shop"), now: start + Double(second)) }
+        XCTAssertEqual(board.current?.id, "claude-1", "it doesn't take the place of your own work")
+        XCTAssertEqual(board.projects.map(\.id), ["shop", "web"])
+        XCTAssertEqual(board.projects[0].lead.id, "claude-1")
+        XCTAssertEqual(board.projects[0].rest.map(\.id), ["ci-1"])
+    }
+
+    func testScriptQuestionLeavesNothingBehind() throws {
+        var board = Board()
+        var message = Message(.ask, id: "ask-1", title: "Deploy?", state: .waiting, project: "shop")
+        message.tool = "ask"
+        message.request = ""
+        message.questions = [Question(question: "Deploy?", options: [.init(label: "Yes")])]
+        let request = try XCTUnwrap(board.ask(message, now: start))
+        XCTAssertEqual(board.current?.state, .waiting)
+        board.end(request.id, now: start + 1)
+        XCTAssertTrue(board.activities.isEmpty)
     }
 
     func testResultIsShownBeforeMovingOn() {

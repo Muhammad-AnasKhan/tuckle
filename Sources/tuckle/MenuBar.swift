@@ -1,11 +1,14 @@
 import AppKit
+import TuckleCore
 
 @MainActor
 final class MenuBar: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let model: NotchModel
     private let onChange: () -> Void
 
-    init(onChange: @escaping () -> Void) {
+    init(model: NotchModel, onChange: @escaping () -> Void) {
+        self.model = model
         self.onChange = onChange
         super.init()
         item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Tuckle")
@@ -17,6 +20,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     /// Rebuilt each time it opens, so the ticks always match the current settings.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        add(model.isFocusing ? "Stop Focusing" : "Focus for 25 Minutes", #selector(toggleFocus), to: menu)
+        menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Open the notch when"))
         addSetting("Something finishes", Settings.openOnSuccess, to: menu)
         addSetting("Something fails", Settings.openOnError, to: menu)
@@ -43,6 +48,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
         item.state = isOn ? .on : .off
         menu.addItem(item)
         return item
+    }
+
+    @objc private func toggleFocus() {
+        if model.isFocusing { model.dismiss(Message.focusID) } else { model.startFocus(seconds: 1500) }
     }
 
     @objc private func toggleSetting(_ sender: NSMenuItem) {

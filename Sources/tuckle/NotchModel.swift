@@ -53,6 +53,8 @@ final class NotchModel: ObservableObject {
     let media = MediaHelper()
     private let nextEventReader = NextEventReader()
     private var durations = Durations(file: URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("durations.json"))
+    private var worklog = Worklog(file: URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("worklog.json"))
+    private var focusTask: Task<Void, Never>?
     private var decisions: [Approval.ID: Decision] = [:]
     private var alertTask: Task<Void, Never>?
     private var pruneTimer: Timer?
@@ -62,12 +64,22 @@ final class NotchModel: ObservableObject {
     var activities: [Activity] { board.activities }
     var approvals: [Approval] { board.approvals }
     var current: Activity? { board.current }
-    /// Everything but the one shown large.
-    var others: [Activity] { Array(board.others.prefix(Self.maxOthers)) }
-    var hiddenCount: Int { max(0, activities.count - 1 - Self.maxOthers) }
-    /// Results you may have missed. Anything still listed above isn't repeated.
-    var recent: [Activity] {
-        Array(board.finished.filter { old in !activities.contains { $0.id == old.id } }.prefix(Self.maxRecent))
+    var projects: [ProjectGroup] { board.projects }
+    /// Everything but the project shown large.
+    var others: [ProjectGroup] { Array(projects.dropFirst().prefix(Self.maxOthers)) }
+    var hiddenCount: Int { max(0, projects.count - 1 - Self.maxOthers) }
+    /// Results you may have missed, kept together by project. Anything still listed above isn't repeated.
+    var recent: [ProjectGroup] {
+        let latest = board.finished.filter { old in !activities.contains { $0.id == old.id } }.prefix(Self.maxRecent)
+        var groups: [ProjectGroup] = []
+        for activity in latest {
+            if let project = activity.project, let index = groups.firstIndex(where: { $0.lead.project == project }) {
+                groups[index].rest.append(activity)
+            } else {
+                groups.append(ProjectGroup(lead: activity, rest: []))
+            }
+        }
+        return groups
     }
 
     var presentation: Presentation {
@@ -106,7 +118,14 @@ final class NotchModel: ObservableObject {
             board.clear(id: message.id)
         case .list:
             return Reply(activities: activities)
+        case .focus:
+            startFocus(seconds: message.expected ?? 1500)
+        case .today:
+            let projects = worklog.today()
+            return Reply(text: projects.isEmpty ? "Nothing yet today."
+                : projects.map { hoursAndMinutes($0.seconds).padding(toLength: 9, withPad: " ", startingAt: 0) + $0.project }.joined(separator: "\n"))
         case .quit:
+            worklog.save()
             // Leave time for the reply to reach the CLI.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.terminate(nil) }
         }
@@ -130,19 +149,44 @@ final class NotchModel: ObservableObject {
         return message
     }
 
+    // MARK: Focus and time
+
+    var isFocusing: Bool { activities.contains { $0.id == Message.focusID && $0.state == .running } }
+
+    /// What was active today, for when nothing is going on.
+    var todaySummary: String? {
+        let projects = worklog.today().prefix(3).map { "\($0.project) \(hoursAndMinutes($0.seconds))" }
+        return projects.isEmpty ? nil : "Today: " + projects.joined(separator: " · ")
+    }
+
+    func startFocus(seconds: Double) {
+        board.clear(id: Message.focusID)
+        var message = Message(.push, id: Message.focusID, title: "Focus", state: .running)
+        message.expected = seconds
+        _ = board.push(message)
+        updateTimer()
+        focusTask?.cancel()
+        focusTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, isFocusing else { return }
+            _ = handle(Message(.push, id: Message.focusID, detail: "\(Int(seconds / 60)) min done. Time for a break.", state: .success, ttl: 30))
+        }
+    }
+
     // MARK: Requests
 
     /// Shows a request, or returns nil when there is nothing to answer here.
     func ask(_ message: Message) -> Approval? {
         guard !board.isAnswered(message) else { return nil }
-        guard Settings.isOn(Settings.approvals), let approval = board.ask(message) else {
+        let isScript = message.id?.hasPrefix(Message.questionPrefix) == true
+        guard Settings.isOn(Settings.approvals) || isScript, let approval = board.ask(message) else {
             var push = message
             push.command = .push
             _ = handle(push)
             return nil
         }
         updateTimer()
-        if Settings.opensNotch(for: .waiting) {
+        if Settings.opensNotch(for: .waiting) || isScript {
             whenItMatters(approval.activityID, stillTrue: { [weak self] in
                 self?.approvals.contains { $0.id == approval.id } == true
             }, show: { [weak self] in
@@ -176,7 +220,10 @@ final class NotchModel: ObservableObject {
     /// `point` is measured from the top left of the open notch, or nil when the pointer is elsewhere.
     func point(at point: CGPoint?) {
         var id: String?
-        if let point, presentation == .home { id = rowFrames.first { $0.value.contains(point) }?.key }
+        if let point, presentation == .home {
+            // Rows can be inside a card, so the smallest one counts.
+            id = rowFrames.filter { $0.value.contains(point) }.min { $0.value.height < $1.value.height }?.key
+        }
         if id != pointedID { pointedID = id }
     }
 
@@ -219,6 +266,8 @@ final class NotchModel: ObservableObject {
     // MARK: Opening by itself
 
     private func alert(_ id: String, _ state: ActivityState) {
+        // Nothing but what needs you or went wrong gets through a focus session.
+        if state == .success, isFocusing { return }
         // A result isn't worth repeating in the app you are already using, but a question is.
         guard state == .waiting || !isInFront(id) else { return }
         whenItMatters(id, stillTrue: { [weak self] in
@@ -245,7 +294,8 @@ final class NotchModel: ObservableObject {
     }
 
     private func isInFront(_ activityID: String) -> Bool {
-        guard let app = activities.first(where: { $0.id == activityID })?.app else { return false }
+        // A script's question can only be answered here, whatever is in front.
+        guard !activityID.hasPrefix(Message.questionPrefix), let app = activities.first(where: { $0.id == activityID })?.app else { return false }
         return app == NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
 
@@ -281,6 +331,8 @@ final class NotchModel: ObservableObject {
                     var next = self.board
                     next.prune()
                     if next != self.board { self.board = next }
+                    self.worklog.tick(next.activities)
+                    if next.activities.isEmpty { self.worklog.save() }
                     self.updateTimer()
                 }
             }

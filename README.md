@@ -2,17 +2,19 @@
 
 Live activities in your Mac's notch, from any script.
 
+[![Tuckle shows how long a test run has left, what Claude is doing, a permission request, and CI passing](docs/tuckle.gif)](docs/tuckle.mp4)
+
 ```bash
 tuckle run npm test
 tuckle push --id deploy --title "Deploying" --progress 0.6
 tuckle push --id deploy --state success
 ```
 
-For Claude Code sessions you see each step as it happens, and the lines it is changing. A small turtle walks while there is work, looks up when you are needed and tucks into his shell when it is quiet.
+For Claude Code sessions you see each step as it happens. A small turtle walks while there is work, looks up when you are needed and tucks into his shell when it is quiet.
 
 It also shows what's playing, with previous, play/pause and next buttons.
 
-With nothing going on, the notch is just the notch. While something runs, its app icon and project sit on one side and the number of active items on the other. Hover to see music, what is running, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. If something still needs you after 8 seconds, it appears anyway. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
+With nothing going on, the notch is just the notch. While something runs, its app icon and project sit on one side and the number of active projects on the other. Hover to see music, what is running in each project, recent results and, if you turn it on, your next calendar event. It hides behind full-screen apps unless something needs you. A one-line alert appears when something finishes, fails or needs you, unless you are already in the app it came from. If something still needs you after 8 seconds, it appears anyway. Successes make way after 5 seconds and errors after a minute; both stay under recent results.
 
 Click an activity to go back to where it is running. In Warp and the Claude desktop app that is the exact tab or session; elsewhere it is the app. Use `--url` to open something else, such as a CI run.
 
@@ -59,6 +61,19 @@ eval "$(tuckle shell)"
 Editors, shells and servers such as `npm run dev` are skipped. Set `TUCKLE_AFTER` (seconds) or `TUCKLE_IGNORE` (a pattern) before that line to change this.
 
 Tuckle remembers how long each command took in each project, so the next time it can say how long is left. It keeps the last five times on your Mac under a hash of the command, never the command itself.
+
+## Ask from a script
+
+```bash
+tuckle ask "Deploy to production?" && ./deploy.sh
+target=$(tuckle ask "Deploy where?" --options staging,production)
+```
+
+The question appears in the notch with a button for each answer, and the script waits. Yes exits with 0 and No with 1. Without an answer it exits with 2, so nothing goes ahead by accident.
+
+## Focus, and where the time went
+
+`tuckle focus` starts 25 minutes in which only what needs you or fails opens the notch. `tuckle today` prints how long something was running in each project today, such as a command or an agent at work. That isn't the same as the hours you worked. It stays on your Mac.
 
 ## Follow CI after a push
 

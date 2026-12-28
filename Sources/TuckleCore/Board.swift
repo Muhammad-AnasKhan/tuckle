@@ -1,5 +1,18 @@
 import Foundation
 
+/// Everything that is going on in one project.
+public struct ProjectGroup: Identifiable, Equatable {
+    /// The one shown first. A CI run only leads when it is alone.
+    public var lead: Activity
+    public var rest: [Activity]
+    public var id: String { lead.project ?? lead.id }
+
+    public init(lead: Activity, rest: [Activity]) {
+        self.lead = lead
+        self.rest = rest
+    }
+}
+
 /// What is going on and which requests are waiting for you, kept consistent with each other.
 public struct Board: Equatable {
     /// How long the closed notch keeps naming the same activity. Without this, busy sessions
@@ -31,9 +44,21 @@ public struct Board: Equatable {
     public var finished: [Activity] { store.finished }
     /// The one activity to show large, and to name while the notch is closed.
     public var current: Activity? { activities.first { $0.id == currentID } }
-    /// All the others, in an order that doesn't depend on who did something last. A row must not move under your click.
-    public var others: [Activity] {
-        activities.filter { $0.id != currentID }.sorted { ($0.state.rank, $0.startedAt, $0.id) < ($1.state.rank, $1.startedAt, $1.id) }
+    /// One entry per project, the one with `current` first. The order doesn't depend on who did something last,
+    /// because a row must not move under your click.
+    public var projects: [ProjectGroup] {
+        let groups = Dictionary(grouping: activities) { $0.project ?? $0.id }.values.map { members in
+            let sorted = members.sorted { Self.place(of: $0) < Self.place(of: $1) }
+            let lead = sorted.first { $0.id == currentID } ?? sorted[0]
+            return ProjectGroup(lead: lead, rest: sorted.filter { $0.id != lead.id })
+        }
+        return groups.sorted {
+            $0.lead.id == currentID || ($1.lead.id != currentID && Self.place(of: $0.lead) < Self.place(of: $1.lead))
+        }
+    }
+
+    private static func place(of activity: Activity) -> (Int, Int, Date, String) {
+        (activity.isBackground ? 1 : 0, activity.state.rank, activity.startedAt, activity.id)
     }
 
     /// Returns true when the activity just entered a state worth drawing attention to.
@@ -87,6 +112,8 @@ public struct Board: Equatable {
     public mutating func end(_ id: Approval.ID, stillWaiting: Bool = false, now: Date = Date()) {
         guard let index = approvals.firstIndex(where: { $0.id == id }) else { return }
         let activityID = approvals.remove(at: index).activityID
+        // A script's question is all there is to it. An agent goes on working.
+        if activityID.hasPrefix(Message.questionPrefix) { return clear(id: activityID, now: now) }
         if !stillWaiting, activities.contains(where: { $0.id == activityID && $0.state == .waiting }) {
             _ = push(Message(.push, id: activityID, detail: "Working", state: .running), now: now)
         }
@@ -129,7 +156,8 @@ public struct Board: Equatable {
             next = current
         } else {
             let unfinished = activities.filter { $0.finishedAt == nil }
-            next = (unfinished.isEmpty ? activities : unfinished).max { $0.updatedAt < $1.updatedAt }
+            let yours = unfinished.filter { !$0.isBackground }
+            next = [yours, unfinished, activities].first { !$0.isEmpty }?.max { $0.updatedAt < $1.updatedAt }
         }
         guard next?.id != currentID else { return }
         currentID = next?.id
@@ -138,6 +166,8 @@ public struct Board: Equatable {
 
     private func keeps(_ activity: Activity, at now: Date) -> Bool {
         if let finishedAt = activity.finishedAt { return now.timeIntervalSince(finishedAt) < Self.resultTime }
+        // What goes on by itself makes way for your own work at once.
+        if activity.isBackground, activities.contains(where: { $0.finishedAt == nil && !$0.isBackground }) { return false }
         return now.timeIntervalSince(currentSince) < Self.holdTime
     }
 }

@@ -50,7 +50,7 @@ struct SourceIcon: View {
             if let icon = AppIcons.icon(for: activity) {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
-                Image(systemName: activity.id.hasPrefix("ci-") ? "checklist" : "terminal.fill").font(.system(size: size * 0.7)).foregroundStyle(.white.opacity(0.8))
+                Image(systemName: activity.isCI ? "checklist" : activity.id == Message.focusID ? "target" : "terminal.fill").font(.system(size: size * 0.7)).foregroundStyle(.white.opacity(0.8))
             }
         }
         .frame(width: size, height: size)

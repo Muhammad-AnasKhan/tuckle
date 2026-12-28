@@ -12,12 +12,19 @@ public enum CLICommand: Equatable {
     case login(Bool)
     case send(Message)
     case run(title: String?, command: [String])
+    case ask(Question, timeout: Int?)
 
     public static let usage = """
     tuckle: live activities in your Mac's notch
 
       tuckle app                         start the notch app
       tuckle run [--title T] <command>   run a command and show its status
+      tuckle ask <question> [options]    ask with buttons in the notch, and wait for the answer
+          --detail TEXT
+          --options A,B,C  print the choice; without this, Yes exits with 0 and No with 1
+          --timeout SECONDS
+      tuckle focus [MINUTES|stop]        start a focus session, 25 minutes by default
+      tuckle today                       print how long each project was active today
       tuckle setup [claude|codex]        connect the coding agents on this Mac, or just one
       tuckle remove [claude|codex]       disconnect them again
       tuckle shell                       print zsh code that shows long commands by itself
@@ -50,6 +57,9 @@ public enum CLICommand: Equatable {
             return .setup(agent.map { [$0] } ?? Agent.allCases, install: arguments.first == "setup")
         case "shell": return .shell
         case "ci": return .ci
+        case "today": return .send(Message(.today))
+        case "focus": return .send(try parseFocus(rest))
+        case "ask": return try parseAsk(rest)
         case "list": return .send(Message(.list))
         case "quit": return .send(Message(.quit))
         case "clear": return .send(Message(.clear, id: rest.first))
@@ -100,6 +110,43 @@ public enum CLICommand: Equatable {
             index += 2
         }
         return message
+    }
+
+    private static func parseFocus(_ arguments: [String]) throws -> Message {
+        if arguments == ["stop"] { return Message(.clear, id: Message.focusID) }
+        var message = Message(.focus)
+        let minutes = try arguments.first.map { try number($0, "focus") } ?? 25
+        guard arguments.count <= 1, (1...600).contains(minutes) else { throw UsageError(description: "focus needs 1 to 600 minutes, or stop") }
+        message.expected = minutes * 60
+        return message
+    }
+
+    private static func parseAsk(_ arguments: [String]) throws -> CLICommand {
+        guard let text = arguments.first, !text.isEmpty, !text.hasPrefix("--") else { throw UsageError(description: "ask needs a question") }
+        var question = Question(question: text, options: [.init(label: "Yes"), .init(label: "No")])
+        var timeout: Int?
+        var index = 1
+        while index < arguments.count {
+            guard index + 1 < arguments.count else { throw UsageError(description: "missing value for \(arguments[index])") }
+            let value = arguments[index + 1]
+            switch arguments[index] {
+            case "--detail": question.detail = value
+            case "--timeout":
+                let seconds = try number(value, "--timeout")
+                guard (1...86_400).contains(seconds) else { throw UsageError(description: "--timeout needs 1 to 86400 seconds") }
+                timeout = Int(seconds)
+            case "--options":
+                let labels = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                guard (1...6).contains(labels.count), Set(labels).count == labels.count else {
+                    throw UsageError(description: "--options needs 1 to 6 different answers")
+                }
+                question.options = labels.map { .init(label: $0) }
+                question.printsAnswer = true
+            case let other: throw UsageError(description: "unknown option: \(other)")
+            }
+            index += 2
+        }
+        return .ask(question, timeout: timeout)
     }
 
     private static func parseRun(_ arguments: [String]) throws -> CLICommand {

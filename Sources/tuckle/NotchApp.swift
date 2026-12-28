@@ -29,7 +29,7 @@ final class NotchApp {
         }
         if !isHidden {
             model.applySettings()
-            notchApp.menuBar = MenuBar { model.applySettings() }
+            notchApp.menuBar = MenuBar(model: model) { model.applySettings() }
             notchApp.watchFullScreen()
         }
         app.run()

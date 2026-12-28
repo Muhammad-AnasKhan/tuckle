@@ -16,7 +16,11 @@ public enum ActivityState: String, Codable, CaseIterable, Sendable {
 
 /// One JSON line sent from the CLI to the app. Omitted fields keep their current value.
 public struct Message: Codable, Equatable, Sendable {
-    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask }
+    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask, focus, today }
+
+    public static let focusID = "focus"
+    /// Starts the id of a question from a script.
+    public static let questionPrefix = "ask-"
 
     public var command: Command
     public var id: String?
@@ -72,12 +76,15 @@ public struct Message: Codable, Equatable, Sendable {
 public struct Reply: Codable, Sendable {
     public var error: String?
     public var activities: [Activity]?
+    public var text: String?
     /// Your answer to `ask`. Missing means you didn't answer, so Claude's own prompt decides.
     public var allow: Bool?
     /// Your answers to `ask`, by question.
     public var answers: [String: String]?
 
-    public init(error: String? = nil, activities: [Activity]? = nil, allow: Bool? = nil, answers: [String: String]? = nil) {
+    public init(error: String? = nil, activities: [Activity]? = nil, allow: Bool? = nil, answers: [String: String]? = nil,
+                text: String? = nil) {
+        self.text = text
         self.answers = answers
         self.allow = allow
         self.error = error
@@ -100,8 +107,6 @@ public struct Activity: Codable, Identifiable, Equatable, Sendable {
     public var app: String?
     /// The latest few, oldest first.
     public var steps: [Step]?
-    /// The latest step that changed a file. It stays in view while other steps come and go.
-    public var lastEdit: Step?
     public var topic: String?
     public var project: String?
     public var expected: Double?
@@ -139,7 +144,6 @@ public struct ActivityStore: Equatable {
         if state == .running, activity.finishedAt != nil {
             activity.startedAt = now
             activity.steps = nil
-            activity.lastEdit = nil
             activity.expected = nil
         }
         if state != activity.state { activity.progress = nil }
@@ -153,10 +157,7 @@ public struct ActivityStore: Equatable {
         activity.project = message.project ?? activity.project
         activity.expected = message.expected ?? activity.expected
         activity.startedAt = message.startedAt ?? activity.startedAt
-        if let step = message.step {
-            activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3))
-            if step.change != nil { activity.lastEdit = step }
-        }
+        if let step = message.step { activity.steps = Array(((activity.steps ?? []) + [step]).suffix(3)) }
         activity.url = message.url ?? activity.url
         activity.app = message.app ?? activity.app
 

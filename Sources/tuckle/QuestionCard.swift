@@ -18,6 +18,10 @@ struct QuestionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             CardTitle(mood: .asking, name: approval.name, folder: nil, title: question.question,
                       badge: approval.questions.count > 1 ? "\(index + 1)/\(approval.questions.count)" : nil, open: open)
+            if let detail = question.detail {
+                Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             VStack(spacing: 6) {
                 ForEach(question.options, id: \.label) { option in
                     Button { choose(option.label, in: question) } label: { row(option, multiple: question.multiSelect == true) }

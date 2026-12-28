@@ -32,29 +32,24 @@ struct HeroCard: View {
 
     private static let stepHeight: CGFloat = 18
     private var canOpen: Bool { activity.url != nil || activity.app != nil }
-    /// The latest edit stays while other steps come and go. Otherwise the card would keep changing its size.
-    private var edit: Step? { activity.state == .running ? activity.lastEdit : nil }
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 14) {
-                    Turtle(mood: activity.state.mood)
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            SourceIcon(activity: activity, size: 15)
-                            Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).layoutPriority(1)
-                            if let subject = activity.subject {
-                                Text(subject).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
-                            }
+            HStack(spacing: 14) {
+                Turtle(mood: activity.state.mood)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        SourceIcon(activity: activity, size: 15)
+                        Text(activity.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).layoutPriority(1)
+                        if let subject = activity.subject {
+                            Text(subject).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                         }
-                        .padding(.trailing, 48) // the time sits there
-                        details
                     }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 48) // the time sits there
+                    details
                 }
-                if let edit, let change = edit.change { ChangeView(file: edit.text, change: change) }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
             .contentShape(Rectangle())
@@ -62,7 +57,6 @@ struct HeroCard: View {
         .buttonStyle(.plain)
         .allowsHitTesting(canOpen)
         .accessibilityHint(canOpen ? "Goes to where this is running" : "")
-        .modifier(Glow(color: activity.state.glow))
         .overlay(alignment: .topTrailing) {
             TimeOrDismiss(activity: activity, hovering: hovering, dismiss: dismiss).padding(.top, 8).padding(.trailing, 12)
         }
@@ -103,38 +97,42 @@ struct HeroCard: View {
     }
 }
 
-struct ChangeView: View {
-    let file: String
-    let change: Change
+/// Something else that is going on in the same project.
+struct NestedRow: View {
+    let activity: Activity
+    let hovering: Bool
+    let open: () -> Void
+    let dismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Text(file).foregroundStyle(.white.opacity(0.6))
-                Spacer(minLength: 0)
-                Text("+\(change.added)").foregroundStyle(ActivityState.success.color)
-                Text("−\(change.removed)").foregroundStyle(ActivityState.error.color)
-            }
-            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(.white.opacity(0.06))
-            ForEach(Array(change.lines.enumerated()), id: \.offset) { _, line in
-                let color = line.added ? ActivityState.success.color : ActivityState.error.color
+        HStack(spacing: 0) {
+            Button(action: open) {
                 HStack(spacing: 8) {
-                    Text(line.added ? "+" : "−").foregroundStyle(color)
-                    Text(verbatim: line.text).foregroundStyle(.white.opacity(line.added ? 0.9 : 0.55))
+                    SourceIcon(activity: activity, size: 14)
+                    Text(activity.subject ?? activity.title).foregroundStyle(.white.opacity(0.85)).layoutPriority(1)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(activity.doing(at: context.date) ?? "").foregroundStyle(.white.opacity(0.4))
+                    }
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 10.5, design: .monospaced))
+                .font(.system(size: 11.5))
                 .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(height: 17)
-                .background(color.opacity(0.13))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .allowsHitTesting(activity.url != nil || activity.app != nil)
+            TimeOrDismiss(activity: activity, hovering: hovering, dismiss: dismiss)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .frame(height: 28)
+    }
+}
+
+extension Activity {
+    /// A few words on where it stands.
+    func doing(at now: Date) -> String? {
+        if state == .running, expected != nil { return estimatedTimeLeft(at: now).map { "about \(roughly($0)) left" } ?? "taking longer than usual" }
+        if agent != nil, state == .running { return steps?.last?.label }
+        return detail
     }
 }
 

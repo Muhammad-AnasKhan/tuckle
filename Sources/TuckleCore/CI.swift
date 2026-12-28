@@ -13,6 +13,12 @@ public struct CIRun: Codable, Equatable, Sendable {
     var failed: Bool { isDone && !["success", "skipped", "neutral", "cancelled"].contains(conclusion ?? "") }
 }
 
+extension Activity {
+    public var isCI: Bool { id.hasPrefix("ci-") }
+    /// Goes on by itself, so it never takes the place of something you started.
+    public var isBackground: Bool { isCI || id == Message.focusID }
+}
+
 /// Where a commit stands across all of its runs, or nil when it has none.
 public func ciMessage(for runs: [CIRun], commit: String, project: String) -> Message? {
     guard let first = runs.first else { return nil }

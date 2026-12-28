@@ -86,6 +86,9 @@ bash = lambda command, **more: dict(tool_name="Bash", tool_input={"command": com
 code, output, took = hook("Stop")
 check("app isn't running: the hook is silent", code == 0 and not output, f"{took:.0f} ms")
 
+asked = subprocess.run([TUCKLE, "ask", "Deploy?"], env=ENV, capture_output=True, timeout=5)
+check("app isn't running: a script's question isn't a yes", asked.returncode == 2 and not asked.stdout)
+
 app = start()
 
 # Floods
@@ -175,6 +178,34 @@ for ending in ["Stop", "Interrupt", "SessionEnd"]:
     check(f"{ending} ends a request", ends(request, 1) and not request.stdout.read())
 clear()
 
+# Questions from scripts
+def ask(*options):
+    return subprocess.Popen([TUCKLE, "ask", "Deploy?", *options], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+asked = ask("--timeout", "1")
+check("a question nobody answers isn't a yes", ends(asked, 3) and asked.returncode == 2 and not asked.stdout.read())
+time.sleep(0.3)
+check("and it leaves the notch", activities() == [])
+asked = ask()
+time.sleep(0.5)
+shown = [a["state"] for a in activities()] == ["waiting"]
+asked.send_signal(signal.SIGINT)
+asked.wait()
+time.sleep(0.4)
+check("a stopped script takes its question with it", shown and asked.returncode != 0 and activities() == [])
+asked = ask()
+time.sleep(0.5)
+clear()
+check("a dismissed question isn't a yes", ends(asked, 2) and asked.returncode == 2)
+
+subprocess.run([TUCKLE, "focus", "10"], env=ENV)
+hook("PreToolUse", tool_name="Read", tool_input={})
+focusing = {a["id"]: a["state"] for a in activities()}
+subprocess.run([TUCKLE, "focus", "stop"], env=ENV)
+check("a focus session runs next to work, and stops", focusing.get("focus") == "running" and [a["id"] for a in activities()] == ["claude-s"])
+clear()
+
 # Freezes and crashes
 os.kill(app.pid, signal.SIGSTOP)
 code, output, took = hook("PreToolUse", tool_name="Read", tool_input={})
@@ -184,6 +215,12 @@ time.sleep(1)
 app.kill()
 app.wait()
 check("app dies during a request: no answer", ends(request, 2) and request.returncode == 0 and not request.stdout.read())
+app = start()
+asked = ask()
+time.sleep(0.5)
+app.kill()
+app.wait()
+check("app dies during a question: not a yes", ends(asked, 2) and asked.returncode == 2)
 app = start()
 check("starts again after a crash", activities() == [])
 app.kill()

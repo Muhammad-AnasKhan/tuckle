@@ -20,6 +20,29 @@ func ancestor(named name: String) -> Int32? {
     return nil
 }
 
+/// Asks in the notch. Anything but a clear answer exits with 2, so that `tuckle ask … && deploy` never goes ahead by accident.
+func ask(_ question: Question, timeout: Int?) -> Int32 {
+    var message = Message(.ask, id: "\(Message.questionPrefix)\(getpid())", title: question.question, detail: question.question, state: .waiting,
+                          pid: getpid(), project: projectName(for: FileManager.default.currentDirectoryPath))
+    message.setOrigin()
+    message.tool = "ask"
+    message.request = ""
+    message.questions = [question]
+    if isatty(STDERR_FILENO) != 0 { FileHandle.standardError.write(Data("Waiting for your answer in the notch…\n".utf8)) }
+    let reply: Reply
+    do {
+        reply = try TuckleSocket.send(message, timeout: timeout ?? Approval.timeLimit + 30)
+    } catch {
+        fail("no answer (\(error))", code: 2)
+    }
+    guard let answer = reply.answers?[question.question] else { fail("no answer", code: 2) }
+    if question.printsAnswer == true {
+        print(answer)
+        return 0
+    }
+    return answer == question.options.first?.label ? 0 : 1
+}
+
 do {
     switch try CLICommand.parse(Array(CommandLine.arguments.dropFirst())) {
     case .help:
@@ -70,6 +93,8 @@ do {
         try LoginItem.set(on)
         if on { LoginItem.start() }
         print(on ? "Tuckle is running, and will start when you log in." : "Tuckle will no longer start when you log in.")
+    case let .ask(question, timeout):
+        exit(ask(question, timeout: timeout))
     case var .send(message):
         message.setOrigin()
         let reply: Reply
@@ -79,6 +104,7 @@ do {
             fail("can't reach the app (\(error)). Start it with: tuckle app")
         }
         if let error = reply.error { fail(error) }
+        if let text = reply.text { print(text) }
         if let activities = reply.activities {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
