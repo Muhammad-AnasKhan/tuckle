@@ -16,7 +16,7 @@ public struct CIRun: Codable, Equatable, Sendable {
 extension Activity {
     public var isCI: Bool { id.hasPrefix("ci-") }
     /// Goes on by itself, so it never takes the place of something you started.
-    public var isBackground: Bool { isCI || id == Message.focusID }
+    public var isBackground: Bool { isCI || isDownload || isTimer || id == Message.focusID || id == Message.turtleID }
 }
 
 /// Where a commit stands across all of its runs, or nil when it has none.

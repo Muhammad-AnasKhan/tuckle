@@ -14,6 +14,8 @@ SOCKET = os.path.join(FOLDER, "s")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
 ENV.update(TUCKLE_SOCKET=SOCKET, TUCKLE_HIDDEN="1")
 failures = 0
+# A shell starts background jobs with Ctrl-C ignored, and what they start would ignore it too.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def check(name, passed, note=""):
@@ -206,21 +208,39 @@ subprocess.run([TUCKLE, "focus", "stop"], env=ENV)
 check("a focus session runs next to work, and stops", focusing.get("focus") == "running" and [a["id"] for a in activities()] == ["claude-s"])
 clear()
 
-# Sessions that wait for a reply
-def start_reply(entrypoint):
-    waiting = subprocess.Popen([TUCKLE, "reply"], env=dict(ENV, CLAUDE_CODE_ENTRYPOINT=entrypoint), stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    waiting.stdin.write(b'{"session_id":"s","hook_event_name":"Stop"}')
-    waiting.stdin.close()
-    return waiting
+check("the reply hook of 0.3.0 does nothing", subprocess.run([TUCKLE, "reply"], env=ENV, input=b"{}", capture_output=True, timeout=3).returncode == 0)
+
+# The turtle
+def turtle():
+    return subprocess.run([TUCKLE, "turtle"], env=ENV, capture_output=True, text=True).stdout
 
 
-check("a script's session never waits for a reply", ends(start_reply("sdk-cli"), 1))
-first, second = start_reply("cli"), None
-time.sleep(0.4)
-second = start_reply("cli")
-check("a newer wait replaces the older one", ends(first, 1) and first.returncode == 0 and second.poll() is None)
-hook("UserPromptSubmit", prompt="I answered in Claude")
-check("answering in Claude ends the wait, silently", ends(second, 1) and second.returncode == 0 and not second.stderr.read())
+grown_before = int(turtle().split(" · ")[1].split()[0])
+for _ in range(5):
+    subprocess.run([TUCKLE, "push", "--id", "fake", "--state", "success"], env=ENV)
+    subprocess.run([TUCKLE, "clear"], env=ENV)
+check("made-up results don't feed the turtle", int(turtle().split(" · ")[1].split()[0]) == grown_before)
+for _ in range(3):
+    subprocess.run([TUCKLE, "run", "true"], env=ENV)
+check("three finished jobs hatch him", "Egg" not in turtle() and int(turtle().split(" · ")[1].split()[0]) == grown_before + 3)
+clear()
+
+# Timers
+def timers():
+    return {a["title"]: a["state"] for a in activities() if a["id"].startswith("timer-")}
+
+
+subprocess.run([TUCKLE, "timer", "3s", "tea"], env=ENV)
+subprocess.run([TUCKLE, "timer", "1h", "laundry"], env=ENV)
+check("two timers run side by side", timers() == {"tea": "running", "laundry": "running"})
+time.sleep(4.5)
+check("only the one that is over rings", timers() == {"tea": "waiting", "laundry": "running"})
+app.kill()
+app.wait()
+app = start()
+check("a running timer survives a crash", timers() == {"laundry": "running"})
+check("says what it did", b"Stopped" in subprocess.run([TUCKLE, "timer", "stop"], env=ENV, capture_output=True).stdout)
+check("timers stop", timers() == {})
 clear()
 
 # Freezes and crashes
@@ -240,6 +260,7 @@ app.wait()
 check("app dies during a question: not a yes", ends(asked, 2) and asked.returncode == 2)
 app = start()
 check("starts again after a crash", activities() == [])
+check("and the turtle is still there", "Egg" not in turtle())
 app.kill()
 app.wait()
 open(os.path.join(FOLDER, "durations.json"), "w").write("{broken")

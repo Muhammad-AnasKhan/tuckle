@@ -20,6 +20,17 @@ func ancestor(named name: String) -> Int32? {
     return nil
 }
 
+/// Asks in the terminal. Return means yes, and without a terminal the answer is no.
+func agrees(_ question: String) -> Bool {
+    guard isatty(STDIN_FILENO) != 0 else {
+        print("\(question) Run `tuckle setup` in a terminal to choose.")
+        return false
+    }
+    print(question, "[Y/n] ", terminator: "")
+    guard let answer = readLine()?.lowercased() else { return false }
+    return ["", "y", "yes"].contains(answer)
+}
+
 /// Asks in the notch. Anything but a clear answer exits with 2, so that `tuckle ask … && deploy` never goes ahead by accident.
 func ask(_ question: Question, timeout: Int?) -> Int32 {
     var message = Message(.ask, id: "\(Message.questionPrefix)\(getpid())", title: question.question, detail: question.question, state: .waiting,
@@ -80,19 +91,28 @@ do {
             print("\(agent.name): " + (install ? (changed ? "connected" : "already connected") : (changed ? "disconnected" : "wasn't connected")))
             if install, changed, agent == .codex { print("  Codex asks you to trust new hooks: run /hooks in Codex and approve Tuckle's.") }
         }
-        if install {
-            print("\nTo show long terminal commands too, add this to ~/.zshrc:\n  eval \"$(tuckle shell)\"")
+        // Everything beyond one agent
+        guard agents.count > 1 else { break }
+        let home = ProcessInfo.processInfo.environment["ZDOTDIR"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
+        if !install {
+            if try ShellSetup.remove(home: home) { print("Terminal: disconnected") }
+        } else {
+            if ShellSetup.isOn(home: home) {
+                print("Terminal: already connected")
+            } else if agrees("Terminal: show commands that take long? This adds a line to ~/.zshrc.") {
+                try ShellSetup.add(executable: executable, home: home)
+                print("  Connected in every new terminal tab.")
+            }
+            if !LoginItem.isOn, agrees("Start Tuckle now, and whenever you log in?") {
+                try LoginItem.set(true)
+                LoginItem.start()
+            }
+            print("\nDownloads and music show up by themselves. The menu bar icon has the rest, such as your next event.")
         }
     case .ci:
         followCI()
     case .reply:
-        let environment = ProcessInfo.processInfo.environment
-        guard let message = replyMessage(for: FileHandle.standardInput.readDataToEndOfFile(), entrypoint: environment["CLAUDE_CODE_ENTRYPOINT"],
-                                         agentPID: environment["CLAUDE_PID"].flatMap(Int32.init)),
-              let text = (try? TuckleSocket.send(message, timeout: Approval.timeLimit + 30))?.text else { exit(0) }
-        // Claude Code wakes the session for exit code 2, and shows it what is on stderr.
-        FileHandle.standardError.write(Data(replyText(text).utf8))
-        exit(2)
+        break // settings from version 0.3.0 still call this
     case .shell:
         print(shellIntegration(executable: Bundle.main.executableURL.map(lastingPath) ?? "tuckle"))
     case let .run(title, command):

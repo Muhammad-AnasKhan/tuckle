@@ -185,7 +185,7 @@ final class TuckleCoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: home) }
         let file = home.appendingPathComponent(".claude/settings.json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let original = #"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"},{"type":"command","command":"/old/tuckle hook"}]}]}}"#
+        let original = #"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"},{"type":"command","command":"/old/tuckle hook"},{"type":"command","command":"/old/tuckle reply"}]}]}}"#
         try Data(original.utf8).write(to: file)
         func read() throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]) }
         func commands(_ event: String) throws -> [String] {
@@ -193,7 +193,7 @@ final class TuckleCoreTests: XCTestCase {
             return groups.flatMap { ($0["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String } }
         }
         XCTAssertTrue(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
-        XCTAssertEqual(try commands("Stop"), ["mine", "'/a b/tuckle' hook", "'/a b/tuckle' reply"])
+        XCTAssertEqual(try commands("Stop"), ["mine", "'/a b/tuckle' hook"])
         XCTAssertEqual(try commands("PermissionRequest"), ["'/a b/tuckle' hook"])
         XCTAssertEqual(try read()["theme"] as? String, "dark")
         XCTAssertFalse(try HookSetup.run(for: .claude, executable: "/a b/tuckle", install: true, home: home))
@@ -308,15 +308,6 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertEqual(hoursAndMinutes(7500), "2h 5m")
     }
 
-    func testOnlySessionsSomeoneUsesWaitForAReply() {
-        let stop = Data(#"{"session_id":"s","hook_event_name":"Stop"}"#.utf8)
-        XCTAssertEqual(replyMessage(for: stop, entrypoint: "cli", agentPID: 7)?.id, "claude-s")
-        XCTAssertNotNil(replyMessage(for: stop, entrypoint: "claude-desktop", agentPID: nil))
-        // A script that runs claude -p would hang until the hook ends.
-        for entrypoint in ["sdk-cli", "sdk-ts", "", nil] { XCTAssertNil(replyMessage(for: stop, entrypoint: entrypoint, agentPID: nil)) }
-        XCTAssertTrue(replyText("now add tests").contains("now add tests"))
-    }
-
     func testFixLink() throws {
         func failed(_ id: String, title: String, folder: String?) throws -> Activity {
             var store = ActivityStore()
@@ -333,6 +324,84 @@ final class TuckleCoreTests: XCTestCase {
         XCTAssertFalse(link.absoluteString.contains("+"))
         XCTAssertNil(try failed("run-1", title: "x", folder: nil).fixLink)
         XCTAssertNil(try failed("claude-1", title: "x", folder: "/work").fixLink)
+    }
+
+    func testTimers() throws {
+        XCTAssertEqual(["10", "1.5", "90s", "2m", "1h", "0", "25h", "-5", "nan", "x", "", "s"].map(seconds(in:)), [600, 90, 90, 120, 3600, nil, nil, nil, nil, nil, nil, nil])
+        guard case let .send(message) = try CLICommand.parse(["timer", "5", "green", "tea"]) else { return XCTFail() }
+        XCTAssertEqual([message.title, message.expected.map { "\($0)" }], ["green tea", "300.0"])
+        XCTAssertEqual(try CLICommand.parse(["timer", "stop"]), .send(Message(.timer)))
+        XCTAssertThrowsError(try CLICommand.parse(["timer"]))
+
+        var store = ActivityStore()
+        var push = Message(.push, id: "timer-1", title: "tea", state: .running)
+        push.expected = 300
+        _ = store.push(push, now: start)
+        XCTAssertTrue(store.activities[0].isBackground)
+        XCTAssertFalse(store.activities[0].isDue(at: start + 299))
+        XCTAssertTrue(store.activities[0].isDue(at: start + 300))
+        _ = store.push(Message(.push, id: "timer-1", state: .waiting), now: start + 300)
+        XCTAssertFalse(store.activities[0].isDue(at: start + 400), "rings once")
+    }
+
+    func testDownloadNames() {
+        let names = ["movie.zip", "movie.zip.download", "movie.zip.crdownload", "a.b.part", "Unconfirmed 300098.crdownload"]
+        XCTAssertEqual(names.map { downloadName(URL(fileURLWithPath: "/d/\($0)")) }, ["movie.zip", "movie.zip", "movie.zip", "a.b", "Download"])
+        XCTAssertEqual(downloadName(nil), "Download")
+    }
+
+    func testShellSetupOnlyTouchesItsOwnLine() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("tuckle-zsh-\(getpid())")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".zshrc")
+        XCTAssertFalse(try ShellSetup.remove(home: home))
+        for original in ["export A=1\n\n# tuckle shell\nalias t='tuckle shell'\n", "export A=1"] {
+            try original.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            XCTAssertFalse(ShellSetup.isOn(home: home))
+            try ShellSetup.add(executable: "/a b/tuckle", home: home)
+            XCTAssertTrue(ShellSetup.isOn(home: home))
+            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).hasPrefix(original))
+            XCTAssertTrue(try ShellSetup.remove(home: home))
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines), original.trimmingCharacters(in: .newlines))
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+        }
+        // The line people added by hand
+        try "eval \"$(tuckle shell)\"\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(ShellSetup.isOn(home: home))
+    }
+
+    func testTurtleGrows() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("turtle-\(getpid()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var life = TurtleLife(bornAt: start), news: [String] = []
+        XCTAssertEqual(life.stage, .egg)
+        for _ in 0..<3 { news = life.record(.finished, now: start) }
+        XCTAssertEqual(news, ["Tuckle hatched! Say hello."])
+        XCTAssertEqual(life.record(.finished, now: start), [])
+        for _ in 0..<6 { news = life.record(.finished, now: start) }
+        XCTAssertEqual(news, ["Tuckle earned the party hat."])
+        XCTAssertEqual(life.look.hat, .party)
+        life.wear(hat: .crown)
+        XCTAssertEqual(life.look.hat, .party, "not earned yet")
+        life.wear(hat: nil)
+        XCTAssertNil(life.look.hat)
+
+        // Three days in a row, then a day off
+        XCTAssertEqual(life.streak, 1)
+        for day in 1...2 { news = life.record(.passedCI, now: start + Double(day) * 86_400) }
+        XCTAssertEqual(news, ["Tuckle earned the sunset shell."])
+        _ = life.record(.finished, now: start + 4 * 86_400)
+        XCTAssertEqual([life.streak, life.bestStreak, life.passedCI], [1, 3, 2])
+        XCTAssertEqual(life.look.shell, .sunset, "he keeps what he earned")
+
+        life.save(to: file)
+        XCTAssertEqual(TurtleLife.load(from: file), life)
+        try Data("broken".utf8).write(to: file)
+        XCTAssertEqual(TurtleLife.load(from: file).finished, 0)
+        for _ in 0..<1000 { _ = life.record(.finished, now: start + 5 * 86_400) }
+        XCTAssertEqual(life.stage, .elder)
     }
 
     func testOrigin() {

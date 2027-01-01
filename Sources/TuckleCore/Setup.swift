@@ -40,16 +40,11 @@ public enum HookSetup {
                 hooks[event] = (hooks[event] as? [Any] ?? []) + [group]
             }
         }
-        if install, agent == .claude {
-            // Runs in the background after a turn, and wakes the session when you reply.
-            let handler: [String: Any] = ["type": "command", "command": "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))' reply",
-                                          "asyncRewake": true, "timeout": Approval.timeLimit + 60]
-            hooks["Stop"] = (hooks["Stop"] as? [Any] ?? []) + [["hooks": [handler]]]
-        }
         settings["hooks"] = hooks.isEmpty ? nil : hooks
         return settings
     }
 
+    /// Version 0.3.0 also had a hook for replies, which `setup` takes out again.
     private static func isOurs(_ handler: [String: Any]) -> Bool {
         (handler["command"] as? String)?.range(of: #"(^|/)tuckle'? (hook( \w+)?|reply)$"#, options: .regularExpression) != nil
     }
@@ -81,6 +76,47 @@ public enum HookSetup {
         let permissions = attributes?[.posixPermissions] ?? 0o600
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path)
         try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path + ".before-tuckle")
+        return true
+    }
+}
+
+/// The line in ~/.zshrc that shows long commands by themselves.
+public enum ShellSetup {
+    private static func file(_ home: URL) -> URL { home.appendingPathComponent(".zshrc").resolvingSymlinksInPath() }
+
+    private static func isOurs(_ line: Substring) -> Bool {
+        line.range(of: #"^[^#]*eval .*tuckle'? shell\)""#, options: .regularExpression) != nil
+    }
+
+    public static func isOn(home: URL) -> Bool {
+        (try? String(contentsOf: file(home), encoding: .utf8))?.split(separator: "\n").contains(where: isOurs) ?? false
+    }
+
+    /// Adds the line at the end. Nothing else in the file is touched.
+    public static func add(executable: String, home: URL) throws {
+        let program = "'\(executable.replacingOccurrences(of: "'", with: "'\\''"))'"
+        let line = "[ -x \(program) ] && eval \"$(\(program) shell)\"\n"
+        let file = file(home)
+        guard FileManager.default.fileExists(atPath: file.path) else { return try Data(line.utf8).write(to: file) }
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        let end = try handle.seekToEnd()
+        var needsBreak = false
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            needsBreak = try handle.readToEnd() != Data("\n".utf8)
+        }
+        try handle.write(contentsOf: Data(((needsBreak ? "\n" : "") + line).utf8))
+    }
+
+    /// Returns false when the line wasn't there.
+    public static func remove(home: URL) throws -> Bool {
+        guard isOn(home: home) else { return false }
+        let file = file(home)
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions]
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
+        try lines.filter { !isOurs($0) }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
         return true
     }
 }

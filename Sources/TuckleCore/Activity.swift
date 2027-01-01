@@ -16,9 +16,11 @@ public enum ActivityState: String, Codable, CaseIterable, Sendable {
 
 /// One JSON line sent from the CLI to the app. Omitted fields keep their current value.
 public struct Message: Codable, Equatable, Sendable {
-    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask, reply, focus, today }
+    public enum Command: String, Codable, Sendable { case push, clear, list, quit, ask, focus, timer, today, turtle }
 
     public static let focusID = "focus"
+    /// News about the turtle himself
+    public static let turtleID = "turtle"
     /// Starts the id of a question from a script.
     public static let questionPrefix = "ask-"
 

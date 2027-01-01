@@ -50,7 +50,7 @@ struct SourceIcon: View {
             if let icon = AppIcons.icon(for: activity) {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
-                Image(systemName: activity.isCI ? "checklist" : activity.id == Message.focusID ? "target" : "terminal.fill").font(.system(size: size * 0.7)).foregroundStyle(.white.opacity(0.8))
+                Image(systemName: activity.symbol).font(.system(size: size * 0.7)).foregroundStyle(.white.opacity(0.8))
             }
         }
         .frame(width: size, height: size)
@@ -92,6 +92,14 @@ extension Activity {
 
     /// What you see first: the project if there is one.
     var name: String { project ?? title }
+
+    /// For what doesn't belong to an app
+    var symbol: String {
+        if isCI { return "checklist" }
+        if isDownload { return "arrow.down.circle.fill" }
+        if isTimer { return "timer" }
+        return id == Message.focusID ? "target" : id == Message.turtleID ? "sparkles" : "terminal.fill"
+    }
 
     /// What is going on in that project: your request to an agent, or the command.
     var subject: String? { agent != nil ? topic : project == nil ? nil : title }

@@ -24,9 +24,11 @@ public enum CLICommand: Equatable {
           --options A,B,C  print the choice; without this, Yes exits with 0 and No with 1
           --timeout SECONDS
       tuckle focus [MINUTES|stop]        start a focus session, 25 minutes by default
+      tuckle timer <TIME> [NAME]         count down 10 (minutes), 90s or 1h; "timer stop" stops them all
       tuckle today                       print how long each project was active today
-      tuckle setup [claude|codex]        connect the coding agents on this Mac, or just one
-      tuckle remove [claude|codex]       disconnect them again
+      tuckle turtle                      print how your turtle is doing
+      tuckle setup [claude|codex]        set everything up, or connect just one coding agent
+      tuckle remove [claude|codex]       undo that
       tuckle shell                       print zsh code that shows long commands by itself
       tuckle ci                          follow the current commit's GitHub Actions runs
       tuckle push [options]              create or update an activity
@@ -41,7 +43,6 @@ public enum CLICommand: Equatable {
       tuckle clear [ID]                  remove one activity, or all
       tuckle list                        print activities as JSON
       tuckle hook                        read a hook event from stdin
-      tuckle reply                       used by a hook: wait for what you say next in the notch
       tuckle login on|off                start the notch app now and when you log in
       tuckle quit                        stop the notch app
     """
@@ -60,7 +61,9 @@ public enum CLICommand: Equatable {
         case "ci": return .ci
         case "reply": return .reply
         case "today": return .send(Message(.today))
+        case "turtle": return .send(Message(.turtle))
         case "focus": return .send(try parseFocus(rest))
+        case "timer": return .send(try parseTimer(rest))
         case "ask": return try parseAsk(rest)
         case "list": return .send(Message(.list))
         case "quit": return .send(Message(.quit))
@@ -122,6 +125,17 @@ public enum CLICommand: Equatable {
         let minutes = try arguments.first.map { try number($0, "focus") } ?? 25
         guard arguments.count <= 1, (1...600).contains(minutes) else { throw UsageError(description: "focus needs 1 to 600 minutes, or stop") }
         message.expected = minutes * 60
+        return message
+    }
+
+    private static func parseTimer(_ arguments: [String]) throws -> Message {
+        var message = Message(.timer)
+        if arguments == ["stop"] { return message }
+        guard let time = arguments.first.flatMap(seconds(in:)) else {
+            throw UsageError(description: "timer needs a time up to a day, such as 10, 90s or 1h, or stop")
+        }
+        message.expected = time
+        message.title = arguments.count > 1 ? arguments.dropFirst().joined(separator: " ") : nil
         return message
     }
 

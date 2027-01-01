@@ -8,16 +8,15 @@ final class NotchApp {
     private static var shared: NotchApp?
     private static let windowSize = CGSize(width: 480, height: 620)
     /// Runs without showing anything, for tests.
-    private static let isHidden = ProcessInfo.processInfo.environment["TUCKLE_HIDDEN"] != nil
+    static let isHidden = ProcessInfo.processInfo.environment["TUCKLE_HIDDEN"] != nil
 
     private let model = NotchModel()
-    private let panel: NotchPanel
+    private let panel: NSPanel
     /// Sits under the panel and notices the pointer arriving. Watching every mouse move would cost CPU all day.
-    private let sensor: NotchPanel
+    private let sensor: NSPanel
     /// The strip under the menu bar that the turtle walks along
-    private let walk: NotchPanel
+    private let walk: NSPanel
     private var modelChanges: AnyCancellable?
-    private var replies: AnyCancellable?
     private var hoverTimer: Timer?
     private var menuBar: MenuBar?
 
@@ -30,12 +29,6 @@ final class NotchApp {
         try TuckleSocket.serve { message, isConnected in
             switch message.command {
             case .ask: return answer(message, model, isConnected)
-            case .reply:
-                guard let id = message.id else { return Reply() }
-                let waiter = onMain { model.waitForReply(to: id) }
-                let text = waiter.wait(isConnected: isConnected)
-                onMain { model.forget(waiter, for: id) }
-                return Reply(text: text)
             default: return onMain { model.handle(message) }
             }
         }
@@ -43,6 +36,7 @@ final class NotchApp {
             model.applySettings()
             notchApp.menuBar = MenuBar(model: model) { model.applySettings() }
             notchApp.watchFullScreen()
+            model.welcome()
         }
         app.run()
     }
@@ -112,22 +106,11 @@ final class NotchApp {
                 self?.updateWalk()
             }
         }
-        // Typing needs the keyboard, which the notch otherwise never takes from the app you are in.
-        replies = model.$replyingTo.map { $0 != nil }.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] isReplying in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.panel.takesKeyboard = isReplying
-                if isReplying { self.panel.makeKey() } else if self.panel.isKeyWindow { self.panel.orderFrontRegardless(); self.panel.resignKey() }
-            }
-        }
-        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.cancelReply() } // you clicked elsewhere, and the draft is kept
-        }
         updateSensor()
     }
 
-    private static func makePanel(level: NSWindow.Level) -> NotchPanel {
-        let panel = NotchPanel(contentRect: CGRect(origin: .zero, size: windowSize),
+    private static func makePanel(level: NSWindow.Level) -> NSPanel {
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: windowSize),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = level
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -162,7 +145,7 @@ final class NotchApp {
     /// Only there while someone is walking, so it costs nothing otherwise.
     private func updateWalk() {
         let walkers = model.walkers
-        (walk.contentView as? WalkView)?.show(walkers)
+        (walk.contentView as? WalkView)?.show(walkers, look: model.life.look)
         if walkers.isEmpty {
             walk.orderOut(nil)
         } else if !walk.isVisible {
@@ -228,12 +211,6 @@ final class NotchApp {
             MainActor.assumeIsolated { self?.updateHover() }
         } : nil
     }
-}
-
-/// Only becomes the key window while you type a reply.
-private final class NotchPanel: NSPanel {
-    var takesKeyboard = false
-    override var canBecomeKey: Bool { takesKeyboard }
 }
 
 private final class HoverView: NSView {

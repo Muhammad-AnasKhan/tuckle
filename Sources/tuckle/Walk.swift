@@ -11,7 +11,13 @@ final class WalkView: NSView {
     private static let margin: CGFloat = 8
 
     private var turtles: [String: (layer: CALayer, seen: Activity)] = [:]
-    private static var drawings: [Turtle.Mood: [CGImage]] = [:]
+    private var look = TurtleLook()
+    private var drawings: [Step: [CGImage]] = [:]
+
+    private struct Step: Hashable {
+        var mood: Turtle.Mood
+        var rolls: Bool
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -20,7 +26,12 @@ final class WalkView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ walkers: [Activity]) {
+    func show(_ walkers: [Activity], look: TurtleLook) {
+        if look != self.look {
+            self.look = look
+            drawings = [:]
+            for turtle in turtles.values { step(turtle.layer, turtle.seen) }
+        }
         for (id, turtle) in turtles where !walkers.contains(where: { $0.id == id }) {
             turtles[id] = nil
             turtle.layer.removeFromSuperlayer()
@@ -31,7 +42,7 @@ final class WalkView: NSView {
             let layer = turtles[activity.id]?.layer ?? addTurtle()
             let isNew = turtles[activity.id] == nil
             turtles[activity.id] = (layer, activity)
-            step(layer, activity.state == .error ? .dizzy : activity.state == .success ? .happy : .walking)
+            step(layer, activity)
             move(layer, activity, isNew: isNew)
         }
     }
@@ -45,8 +56,11 @@ final class WalkView: NSView {
         return new
     }
 
-    private func step(_ layer: CALayer, _ mood: Turtle.Mood) {
-        let images = Self.images(of: mood)
+    private func step(_ layer: CALayer, _ activity: Activity) {
+        let mood = activity.walkingMood
+        // He only has a way to go himself when he arrives for the first time.
+        let rolls = activity.id == Message.turtleID && mood == .walking
+        let images = images(of: Step(mood: mood, rolls: rolls))
         layer.contents = images.first
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let steps = CAKeyframeAnimation(keyPath: "contents")
@@ -54,7 +68,7 @@ final class WalkView: NSView {
         steps.calculationMode = .discrete
         steps.duration = mood.cycle
         steps.repeatCount = .infinity
-        steps.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
+        if !rolls { steps.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12) }
         layer.add(steps, forKey: "steps")
     }
 
@@ -74,20 +88,21 @@ final class WalkView: NSView {
         walk.fromValue = isNew || time > 0.6 ? now : here
         walk.toValue = target
         walk.duration = time
-        // He covers a point or two per second, so there is no need for the screen's full speed.
-        if time > 0.6 { walk.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12) }
+        // Usually he covers a point or two per second, so there is no need for the screen's full speed.
+        if time > 0.6, abs(target - now) / time < 8 { walk.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12) }
         layer.add(walk, forKey: "walk")
     }
 
-    private static func images(of mood: Turtle.Mood) -> [CGImage] {
-        if let known = drawings[mood] { return known }
-        let count = 10
+    private func images(of step: Step) -> [CGImage] {
+        if let known = drawings[step] { return known }
+        let count = step.rolls ? 24 : 10
         let images = (0..<count).compactMap { index -> CGImage? in
-            let renderer = ImageRenderer(content: Turtle(mood: mood, width: turtleWidth, frozenAt: mood.cycle * Double(index) / Double(count)))
+            let renderer = ImageRenderer(content: Turtle(mood: step.mood, width: Self.turtleWidth, frozenAt: step.mood.cycle * Double(index) / Double(count), rolls: step.rolls)
+                .environment(\.turtleLook, look))
             renderer.scale = 2
             return renderer.cgImage
         }
-        drawings[mood] = images
+        drawings[step] = images
         return images
     }
 }
@@ -104,6 +119,8 @@ private extension Turtle.Mood {
 }
 
 extension Activity {
+    fileprivate var walkingMood: Turtle.Mood { state == .error ? .dizzy : state == .success ? .happy : .walking }
+
     /// 0 when it starts, 1 at the notch.
     func walked(at now: Date) -> Double {
         if state == .success { return 1 }

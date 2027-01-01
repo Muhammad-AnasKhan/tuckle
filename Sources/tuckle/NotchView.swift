@@ -33,6 +33,7 @@ struct NotchView: View {
         .animation(open ? .spring(duration: 0.32, bounce: 0.12) : .smooth(duration: 0.24), value: model.size)
         .animation(.easeOut(duration: 0.16), value: model.presentation)
         .environment(\.colorScheme, .dark)
+        .environment(\.turtleLook, model.life.look)
     }
 
     /// Either side of the notch, while something is going on: what is working on the left, how many on the right.
@@ -76,9 +77,6 @@ struct NotchView: View {
                 case .closed: EmptyView()
                 case let .alert(activity): AlertCard(activity: activity)
                 case let .approval(approval): request(approval).id(approval.id)
-                case let .reply(activity):
-                    ReplyCard(activity: activity, draft: Binding { model.drafts[activity.id] ?? "" } set: { model.drafts[activity.id] = $0 },
-                              send: model.sendReply, cancel: model.cancelReply)
                 case .home: home
                 }
             }
@@ -125,6 +123,7 @@ struct NotchView: View {
                     Turtle(mood: model.isPlaying ? .dancing : .asleep)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(model.isPlaying ? "Enjoying this one" : "All quiet").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                        Text(model.life.summary).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
                         if let today = model.todaySummary {
                             Text(today).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
                         }
@@ -170,8 +169,13 @@ struct NotchView: View {
                     }
                 }
             }
+            if model.charging != nil || model.nextEvent != nil { divider }
+            if let charging = model.charging {
+                QuietRow(title: "Charging", detail: "\(charging.percent)%", time: { _ in charging.timeLeft }) {
+                    Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
+                }
+            }
             if let event = model.nextEvent {
-                divider
                 QuietRow(title: event.title, detail: nil, time: { "in " + span(event.start.timeIntervalSince($0)) }) {
                     Image(systemName: "calendar").font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
                 }
@@ -182,9 +186,7 @@ struct NotchView: View {
 
     /// What you can do about a result, if anything.
     @ViewBuilder private func action(for activity: Activity) -> some View {
-        if model.canReply(to: activity) {
-            Pill(title: "Reply") { model.startReply(to: activity) }
-        } else if model.canFix(activity) {
+        if model.canFix(activity) {
             Pill(title: "Fix it") { model.fix(activity) }
         }
     }

@@ -28,8 +28,6 @@ final class NotchModel: ObservableObject {
         /// One line about something that just changed.
         case alert(Activity)
         case approval(Approval)
-        /// You are writing to a finished session.
-        case reply(Activity)
         /// Everything, while the pointer is over the notch.
         case home
     }
@@ -37,10 +35,15 @@ final class NotchModel: ObservableObject {
     @Published private(set) var board = Board()
     @Published var nowPlaying: NowPlaying?
     @Published var nextEvent: NextEventReader.Event?
+    /// Looked up when you hover, so it costs nothing the rest of the time.
+    @Published var charging: Charging?
     /// A full-screen app has the screen to itself unless something needs you.
     @Published var fullScreen = false
     @Published var hovering = false {
-        didSet { board.isHeld = hovering }
+        didSet {
+            board.isHeld = hovering
+            if hovering, !oldValue { charging = Charging.read() }
+        }
     }
     /// The row under the pointer. SwiftUI's onHover is unreliable in a window that is never active.
     @Published private(set) var pointedID: String?
@@ -53,20 +56,26 @@ final class NotchModel: ObservableObject {
     @Published var contentHeight: CGFloat = 0
     var rowFrames: [String: CGRect] = [:]
 
-    /// Finished sessions that listen for a reply.
-    @Published private var waiters: [String: ReplyWaiter] = [:]
-    @Published private(set) var replyingTo: Activity?
-    /// What you have typed so far, kept when you look away.
-    @Published var drafts: [String: String] = [:]
-
     let media = MediaHelper()
     private let nextEventReader = NextEventReader()
+    private let downloads = Downloads()
     private var durations = Durations(file: URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("durations.json"))
     private var worklog = Worklog(file: URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("worklog.json"))
+    /// The turtle grows with the work
+    @Published private(set) var life = TurtleLife.load(from: NotchModel.lifeFile)
+    private static let lifeFile = URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("turtle.json")
+    private static let timersFile = URL(fileURLWithPath: TuckleSocket.defaultPath).deletingLastPathComponent().appendingPathComponent("timers.json")
+    private var savedTimers: [Activity] = []
     private var focusTask: Task<Void, Never>?
     private var decisions: [Approval.ID: Decision] = [:]
     private var alertTask: Task<Void, Never>?
     private var pruneTimer: Timer?
+
+    init() {
+        // Timers go on when the app restarts.
+        savedTimers = (try? Data(contentsOf: Self.timersFile)).flatMap { try? JSONDecoder().decode([Activity].self, from: $0) } ?? []
+        for timer in savedTimers { startTimer(timer.title, seconds: timer.expected ?? 0, id: timer.id, startedAt: timer.startedAt) }
+    }
 
     // MARK: What to show
 
@@ -92,7 +101,6 @@ final class NotchModel: ObservableObject {
     }
 
     var presentation: Presentation {
-        if let replyingTo { return .reply(replyingTo) }
         if let approval = approvals.first, hovering || showsApproval { return .approval(approval) }
         if hovering { return .home }
         if let activity = activities.first(where: { $0.id == alertID }) { return .alert(activity) }
@@ -129,24 +137,34 @@ final class NotchModel: ObservableObject {
         switch message.command {
         case .push:
             let message = timed(message)
-            // The session is busy again, so it was answered elsewhere.
-            if message.state == .running, message.continues != true, let id = message.id { stopWaiting(for: id) }
+            // Only what was seen running, so that he can't be fed with made-up results
+            if message.state == .success, let id = message.id, id != Message.focusID, id != Message.turtleID,
+               let running = activities.first(where: { $0.id == id && $0.finishedAt == nil }) { grow(running.isCI ? .passedCI : .finished) }
             if board.push(message), let state = message.state, Settings.opensNotch(for: state) {
                 alert(message.id ?? "default", state)
             }
-        case .ask, .reply:
+        case .ask:
             return Reply(error: "this needs an open connection")
         case .clear:
-            if let id = message.id { stopWaiting(for: id) }
             board.clear(id: message.id)
         case .list:
             return Reply(activities: activities)
         case .focus:
             startFocus(seconds: message.expected ?? 1500)
+        case .timer:
+            guard let seconds = message.expected else {
+                let count = timers.count
+                stopTimers()
+                return Reply(text: count == 0 ? "No timer is running." : "Stopped.")
+            }
+            startTimer(message.title ?? "Timer", seconds: seconds)
+            return Reply(text: "Counting down in the notch. To stop: tuckle timer stop")
         case .today:
             let projects = worklog.today()
             return Reply(text: projects.isEmpty ? "Nothing yet today."
                 : projects.map { hoursAndMinutes($0.seconds).padding(toLength: 9, withPad: " ", startingAt: 0) + $0.project }.joined(separator: "\n"))
+        case .turtle:
+            return Reply(text: turtleReport)
         case .quit:
             worklog.save()
             // Leave time for the reply to reach the CLI.
@@ -192,8 +210,79 @@ final class NotchModel: ObservableObject {
         focusTask = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, isFocusing else { return }
+            if seconds >= 1200 { grow(.focused) }
             _ = handle(Message(.push, id: Message.focusID, detail: "\(Int(seconds / 60)) min done. Time for a break.", state: .success, ttl: 30))
         }
+    }
+
+    // MARK: Timers
+
+    var timers: [Activity] { activities.filter { $0.isTimer && $0.state == .running } }
+
+    func startTimer(_ title: String, seconds: Double, id: String = Message.timerPrefix + UUID().uuidString.prefix(8), startedAt: Date = Date()) {
+        var message = Message(.push, id: id, title: title, state: .running)
+        (message.expected, message.startedAt) = (seconds, startedAt)
+        _ = board.push(message)
+        updateTimer()
+    }
+
+    func stopTimers() {
+        for timer in timers { dismiss(timer.id) }
+    }
+
+    private func ringTimers() {
+        for timer in timers where timer.isDue() {
+            // You asked for it, so it counts as something that needs you, and is heard.
+            _ = handle(Message(.push, id: timer.id, detail: "Time’s up", state: .waiting, ttl: 300))
+            if !Settings.isOn(Settings.sounds), !NotchApp.isHidden { NSSound(named: "Ping")?.play() }
+            if timer.expected ?? 0 >= 60 { grow(.finished) }
+        }
+    }
+
+    private func saveTimers() {
+        let now = timers
+        guard now.map(\.id).sorted() != savedTimers.map(\.id).sorted() else { return }
+        savedTimers = now
+        try? JSONEncoder().encode(now).write(to: Self.timersFile, options: .atomic)
+    }
+
+    // MARK: The turtle
+
+    private func grow(_ event: TurtleLife.Event) {
+        let news = life.record(event)
+        life.save(to: Self.lifeFile)
+        guard !news.isEmpty else { return }
+        Task {
+            // After the result that brought it about has been shown
+            try? await Task.sleep(for: .seconds(3.5))
+            _ = handle(Message(.push, id: Message.turtleID, title: life.name, detail: news.joined(separator: " "), state: .success, ttl: 8))
+        }
+    }
+
+    /// The first time Tuckle starts, an egg rolls in and says hello. Otherwise an empty notch looks like nothing happened.
+    func welcome() {
+        guard !FileManager.default.fileExists(atPath: Self.lifeFile.path) else { return }
+        life.save(to: Self.lifeFile)
+        var message = Message(.push, id: Message.turtleID, title: "Hello!", state: .running)
+        message.expected = 6
+        _ = handle(message)
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            _ = handle(Message(.push, id: Message.turtleID, detail: "I hatch after \(TurtleLook.Stage.hatchling.needs) finished jobs.", state: .success, ttl: 12))
+        }
+    }
+
+    func changeLife(_ change: (inout TurtleLife) -> Void) {
+        change(&life)
+        life.save(to: Self.lifeFile)
+    }
+
+    var turtleReport: String {
+        let hats = TurtleLook.Hat.allCases.map { hat in
+            let goal = life.goal(for: hat)
+            return "  \(life.has(hat) ? "✓" : " ") \(hat.rawValue.capitalized): \(goal.text)\(life.has(hat) ? "" : " (\(goal.count) so far)")"
+        }
+        return (["\(life.name): \(life.summary)", "Streak: \(life.streak) days, best \(life.bestStreak)", "Hats:"] + hats).joined(separator: "\n")
     }
 
     // MARK: Requests
@@ -224,7 +313,9 @@ final class NotchModel: ObservableObject {
 
     /// The first click counts.
     func decide(_ approval: Approval, _ decision: Decision) {
-        if decisions[approval.id] == nil { decisions[approval.id] = decision }
+        guard decisions[approval.id] == nil else { return }
+        decisions[approval.id] = decision
+        grow(.answered)
     }
 
     func status(of id: Approval.ID) -> RequestStatus {
@@ -238,43 +329,7 @@ final class NotchModel: ObservableObject {
         if approvals.isEmpty { showsApproval = false }
     }
 
-    // MARK: Replies
-
-    func canReply(to activity: Activity) -> Bool { waiters[activity.id] != nil }
-
-    func waitForReply(to id: String) -> ReplyWaiter {
-        stopWaiting(for: id)
-        let waiter = ReplyWaiter()
-        waiters[id] = waiter
-        return waiter
-    }
-
-    /// Called when a hook is gone. A newer one for the same session stays.
-    func forget(_ waiter: ReplyWaiter, for id: String) {
-        if waiters[id] === waiter { stopWaiting(for: id) }
-    }
-
-    private func stopWaiting(for id: String) {
-        waiters.removeValue(forKey: id)?.finish(nil)
-        if replyingTo?.id == id { replyingTo = nil }
-    }
-
-    func startReply(to activity: Activity) {
-        if canReply(to: activity) { replyingTo = activity }
-    }
-
-    func cancelReply() { replyingTo = nil }
-
-    func sendReply() {
-        guard let activity = replyingTo, let waiter = waiters.removeValue(forKey: activity.id),
-              let text = drafts.removeValue(forKey: activity.id) else { return cancelReply() }
-        waiter.finish(text)
-        replyingTo = nil
-        var message = Message(.push, id: activity.id, title: activity.title, detail: "Working", state: .running, project: activity.project)
-        message.topic = text
-        (message.url, message.app) = (activity.url, activity.app)
-        _ = handle(message)
-    }
+    // MARK: Fixing
 
     func canFix(_ activity: Activity) -> Bool {
         activity.fixLink != nil && NSWorkspace.shared.urlForApplication(withBundleIdentifier: Agent.claude.bundleID) != nil
@@ -307,6 +362,11 @@ final class NotchModel: ObservableObject {
     func open(_ activity: Activity) {
         let configuration = NSWorkspace.OpenConfiguration()
         if let url = activity.url.flatMap(URL.init(string:)) {
+            // Shows a downloaded file, and never runs it.
+            if activity.isDownload, activity.finishedAt != nil {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return dismiss(activity.id)
+            }
             NSWorkspace.shared.open(url, configuration: configuration)
         } else if let app = activity.app,
                   let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
@@ -325,6 +385,11 @@ final class NotchModel: ObservableObject {
             media.start { [weak self] in self?.nowPlaying = $0 }
         } else {
             media.stop()
+        }
+        if Settings.isOn(Settings.downloads) {
+            downloads.start { [weak self] in _ = self?.handle($0) }
+        } else {
+            downloads.stop()
         }
         if Settings.isOn(Settings.nextEvent) {
             nextEventReader.start { [weak self] in self?.nextEvent = $0 } onDenied: {
@@ -348,7 +413,7 @@ final class NotchModel: ObservableObject {
         }, show: { [weak self] in
             self?.alertID = id
             self?.playSound(for: state)
-            self?.closeAlert(after: state == .success ? 2.5 : 4)
+            self?.closeAlert(after: id == Message.turtleID ? 7 : state == .success ? 2.5 : 4)
         })
     }
 
@@ -393,6 +458,7 @@ final class NotchModel: ObservableObject {
 
     /// Only ticks while something is showing, so idle cost is zero.
     private func updateTimer() {
+        saveTimers()
         if activities.isEmpty {
             pruneTimer?.invalidate()
             pruneTimer = nil
@@ -403,6 +469,7 @@ final class NotchModel: ObservableObject {
                     var next = self.board
                     next.prune()
                     if next != self.board { self.board = next }
+                    self.ringTimers()
                     self.worklog.tick(next.activities)
                     if next.activities.isEmpty { self.worklog.save() }
                     self.updateTimer()

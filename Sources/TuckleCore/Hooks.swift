@@ -131,20 +131,6 @@ private func log(of agentID: String?, session: String) -> String {
     return (session as NSString).deletingPathExtension + "/subagents/agent-\(agentID).jsonl"
 }
 
-/// Lets a session that just finished listen for a reply, or nil for one that nobody is sitting at.
-/// A script that runs `claude -p` would wait for this hook, so only sessions known to be interactive count.
-public func replyMessage(for json: Data, entrypoint: String?, agentPID: Int32?) -> Message? {
-    guard ["cli", "claude-desktop"].contains(entrypoint),
-          let event = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-          let session = event["session_id"] as? String, event["hook_event_name"] as? String == "Stop" else { return nil }
-    return Message(.reply, id: "claude-\(session)", pid: agentPID)
-}
-
-/// What Claude reads when you reply from the notch.
-public func replyText(_ reply: String) -> String {
-    "The user answered your last message through Tuckle, the notch app they use with you. Their message:\n\n\(reply)\n"
-}
-
 extension Activity {
     /// A new Claude session that already knows what went wrong, or nil when there is nothing to fix.
     public var fixLink: URL? {

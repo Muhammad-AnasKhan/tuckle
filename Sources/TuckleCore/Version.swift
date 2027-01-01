@@ -1,6 +1,6 @@
 import Foundation
 
-public let version = "0.3.0"
+public let version = "0.4.0"
 
 /// A path to this program that keeps working after an update.
 /// Homebrew keeps each version in a folder of its own, and links to the current one from `opt`.

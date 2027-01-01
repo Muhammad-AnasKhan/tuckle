@@ -64,7 +64,14 @@ struct HeroCard: View {
 
     @ViewBuilder private var details: some View {
         if let progress = activity.progress {
-            Bar(value: progress).padding(.vertical, 6)
+            VStack(alignment: .leading, spacing: 7) {
+                if let detail = activity.detail { Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)) }
+                Bar(value: progress)
+            }
+            .padding(.vertical, activity.detail == nil ? 6 : 0)
+        } else if activity.state == .running, activity.isTimer {
+            // The exact time is in the corner already.
+            TimelineView(.periodic(from: .now, by: 1)) { Bar(value: activity.estimatedProgress(at: $0.date) ?? 0) }.padding(.vertical, 6)
         } else if activity.state == .running, activity.expected != nil {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 VStack(alignment: .leading, spacing: 7) {
@@ -160,6 +167,10 @@ struct TimeOrDismiss: View {
     private var time: Text {
         if let progress = activity.progress { return Text(progress, format: .percent.precision(.fractionLength(0))) }
         if let finished = activity.finishedAt { return Text(clock(finished.timeIntervalSince(activity.startedAt))) }
+        if activity.isTimer, let expected = activity.expected {
+            guard activity.state == .running else { return Text("") } // over, and not counting any more
+            return Text(timerInterval: activity.startedAt...activity.startedAt.addingTimeInterval(expected), countsDown: true)
+        }
         return Text(activity.startedAt, style: .timer)
     }
 }
@@ -201,4 +212,18 @@ func clock(_ seconds: Double) -> String {
     let total = Int(max(0, seconds).rounded())
     let tail = String(format: "%02d", total % 60)
     return total < 3600 ? "\(total / 60):\(tail)" : String(format: "%d:%02d:", total / 3600, total / 60 % 60) + tail
+}
+
+/// A small button inside a row.
+struct Pill: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
+                .padding(.horizontal, 9).frame(height: 20).background(.white, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
 }

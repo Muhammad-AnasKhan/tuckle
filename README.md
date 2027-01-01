@@ -1,6 +1,6 @@
 # Tuckle
 
-Live activities in your Mac's notch, from any script.
+Everything you are waiting for, in your Mac's notch: coding agents, commands, CI, downloads and timers. Click one to go to it.
 
 [![Tuckle shows how long a test run has left, what Claude is doing, a permission request, and CI passing](docs/tuckle.gif)](docs/tuckle.mp4)
 
@@ -20,7 +20,7 @@ Click an activity to go back to where it is running. In Warp and the Claude desk
 
 When Claude Code asks for permission, you can allow or deny that one request from the notch. The full command is always shown, and Claude's own prompt stays usable, so you can answer in either place. Once you do, the request leaves the notch. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
 
-The menu bar icon has settings for music, sounds, CI, your next event, approvals, opening at login and which events open the notch.
+The menu bar icon has settings for music, downloads, sounds, CI, your next event, approvals, opening at login and which events open the notch.
 
 It needs no permissions, except calendar access if you turn on your next event.
 
@@ -30,15 +30,14 @@ It needs no permissions, except calendar access if you turn on your next event.
 
 ```bash
 brew install muhammad-anaskhan/tap/tuckle
-tuckle login on
 tuckle setup
 ```
 
-The second line starts Tuckle, now and whenever you log in. The third connects Claude Code and Codex. Homebrew builds Tuckle on your Mac, which needs macOS 14 or later and Xcode 15.3 or later.
+Setup connects Claude Code and Codex, and asks before it shows long terminal commands and starts Tuckle at login. Needs macOS 14 or later, on Apple silicon or Intel.
 
 After `brew upgrade`, run `tuckle login on` again to restart it. To uninstall, run `tuckle remove`, `tuckle login off` and `tuckle quit` first. Run `tuckle help` for every option.
 
-To build it yourself, clone this repository and run `./install.sh`, which installs to `~/.local/bin`.
+To build it yourself, clone this repository and run `./install.sh`, which installs to `~/.local/bin` and needs Xcode 15.3 or later. `./package.sh` makes the files of a release.
 
 ## Connect your coding agents
 
@@ -52,7 +51,7 @@ Codex support follows its documentation and hasn't been tested with live session
 
 ## Show long terminal commands by themselves
 
-Add this to `~/.zshrc`, and any command that takes longer than 10 seconds shows up without `tuckle run`:
+Say yes to this in `tuckle setup`, and any command that takes longer than 10 seconds shows up without `tuckle run`. It adds one line to `~/.zshrc`, which `tuckle remove` takes out again. To add it yourself:
 
 ```bash
 eval "$(tuckle shell)"
@@ -62,15 +61,28 @@ Editors, shells and servers such as `npm run dev` are skipped. Set `TUCKLE_AFTER
 
 Tuckle remembers how long each command took in each project, so the next time it can say how long is left. It keeps the last five times on your Mac under a hash of the command, never the command itself.
 
-## Reply and fix from the notch
-
-When a Claude Code session finishes, hover and press **Reply** to tell it what to do next. It carries on without you going back to it. This uses a background hook that `tuckle setup` adds, and it leaves scripts that run `claude -p` alone. Claude gets your reply as a note from that hook, not as a message typed by you, so it may still ask you to confirm something important in Claude itself.
+## Fix what failed
 
 When a command or CI run fails, **Fix it** opens Claude in that project with the problem filled in. You read it and press Return. Needs the Claude desktop app.
 
 ## The turtle
 
+He starts as an egg, and grows with the work he waits for with you: finished jobs, passing CI, focus sessions, days in a row and answers from the notch earn him five stages, six hats and four shells. Dress him, name him or copy a picture of him from the menu, or run `tuckle turtle`. Only numbers are kept, and only on your Mac.
+
 Anything whose progress is known gets a turtle that walks along the top of your screen. He starts at the left edge and is home when it's done. While music plays, the cover and moving bars sit beside the notch, and he dances when you hover. Both can be turned off in the menu.
+
+## Downloads and timers
+
+A download that takes more than three seconds shows how much has arrived and how long is left. Click it when it's done to see the file in Finder. Tuckle reads the progress that browsers publish for Finder, so it needs no access to your files. Tested with Chrome. It follows your Downloads folder, and you can turn it off in the menu.
+
+```bash
+tuckle timer 10 green tea
+tuckle timer 90s
+```
+
+Timers are in the menu too. They make a sound when time is up, even during a focus session, and go on if Tuckle restarts.
+
+While your Mac charges, hovering also shows how long until it's full.
 
 ## Ask from a script
 
