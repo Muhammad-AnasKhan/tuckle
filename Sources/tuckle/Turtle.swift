@@ -15,6 +15,8 @@ struct Turtle: View {
     @Environment(\.turtleLook) private var look
 
     private static let canvas = CGSize(width: 112, height: 78)
+    /// How far an egg gets in one turn, for each point of `width`
+    static let roll: CGFloat = 165 / 112
 
     var body: some View {
         // Only drawn while the notch is open, so the animation costs nothing the rest of the time.
@@ -60,21 +62,23 @@ struct Turtle: View {
         case .dancing: sin(time * 4) * 11
         case .asleep, .dizzy: sin(time * 1.6) * 1.5
         }
-        var egg = canvas
-        egg.translateBy(x: 54, y: 72)
-        if rolls {
-            egg.translateBy(x: 0, y: -29)
-            egg.rotate(by: .radians(time * 7))
-            egg.translateBy(x: 0, y: 29)
-        } else {
-            egg.rotate(by: .degrees(angle))
-        }
         var shape = Path()
         shape.move(to: CGPoint(x: 0, y: -58))
         shape.addCurve(to: CGPoint(x: 23, y: -21), control1: CGPoint(x: 13, y: -58), control2: CGPoint(x: 23, y: -38))
         shape.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: 23, y: -8), control2: CGPoint(x: 13, y: 0))
         shape.addCurve(to: CGPoint(x: -23, y: -21), control1: CGPoint(x: -13, y: 0), control2: CGPoint(x: -23, y: -8))
         shape.addCurve(to: CGPoint(x: 0, y: -58), control1: CGPoint(x: -23, y: -38), control2: CGPoint(x: -13, y: -58))
+        var egg = canvas
+        if rolls {
+            // An egg isn't round, so its middle goes up and down while its edge stays on the ground.
+            let turn = CGAffineTransform(rotationAngle: time * 7).translatedBy(x: 0, y: 29)
+            canvas.fill(Path(ellipseIn: CGRect(x: 38, y: 69.5, width: 32, height: 6)), with: .color(.black.opacity(0.28)))
+            egg.translateBy(x: 54, y: 72 - shape.applying(turn).cgPath.boundingBoxOfPath.maxY)
+            egg.concatenate(turn)
+        } else {
+            egg.translateBy(x: 54, y: 72)
+            egg.rotate(by: .degrees(angle))
+        }
         egg.fill(shape, with: .linearGradient(Gradient(colors: [Color(red: 1, green: 0.98, blue: 0.9), Color(red: 0.86, green: 0.82, blue: 0.68)]),
                                               startPoint: CGPoint(x: -10, y: -55), endPoint: CGPoint(x: 14, y: 0)))
         var spots = egg

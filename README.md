@@ -18,7 +18,7 @@ With nothing going on and no music, the notch is just the notch. While something
 
 Click an activity to go back to where it is running. In Warp and the Claude desktop app that is the exact tab or session; elsewhere it is the app. Use `--url` to open something else, such as a CI run.
 
-When Claude Code asks for permission, you can allow or deny that one request from the notch. The full command is always shown, and Claude's own prompt stays usable, so you can answer in either place. Once you do, the request leaves the notch. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
+When Claude Code asks for permission, you can allow or deny that one request from the notch. You can read the full command there, scrolling if it is long, and Claude's own prompt stays usable, so you can answer in either place. Once you do, the request leaves the notch. You can also answer Claude's multiple-choice questions. Plans and very long requests are only announced.
 
 The menu bar icon has settings for music, downloads, sounds, CI, your next event, approvals, opening at login and which events open the notch.
 
@@ -33,7 +33,7 @@ brew install muhammad-anaskhan/tap/tuckle
 tuckle setup
 ```
 
-Setup connects Claude Code and Codex, and asks before it shows long terminal commands and starts Tuckle at login. Needs macOS 14 or later, on Apple silicon or Intel.
+Setup connects Claude Code and Codex, and asks before it shows long terminal commands and starts Tuckle at login. Homebrew may first update itself, which prints a long list, and ask whether you trust this formula, because it comes from this repository's author and not from Homebrew. Answer `y` to go on. Needs macOS 14 or later, on Apple silicon or Intel.
 
 After `brew upgrade`, run `tuckle login on` again to restart it. To uninstall, run `tuckle remove`, `tuckle login off` and `tuckle quit` first. Run `tuckle help` for every option.
 

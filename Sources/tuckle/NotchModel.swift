@@ -264,10 +264,10 @@ final class NotchModel: ObservableObject {
         guard !FileManager.default.fileExists(atPath: Self.lifeFile.path) else { return }
         life.save(to: Self.lifeFile)
         var message = Message(.push, id: Message.turtleID, title: "Hello!", state: .running)
-        message.expected = 6
+        message.expected = 9
         _ = handle(message)
         Task {
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(9))
             _ = handle(Message(.push, id: Message.turtleID, detail: "I hatch after \(TurtleLook.Stage.hatchling.needs) finished jobs.", state: .success, ttl: 12))
         }
     }

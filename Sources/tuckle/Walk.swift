@@ -67,6 +67,10 @@ final class WalkView: NSView {
         steps.values = images
         steps.calculationMode = .discrete
         steps.duration = mood.cycle
+        if rolls, let time = activity.expected {
+            // One turn for as far as its edge is long, or it would slide.
+            steps.duration = time * Turtle.roll * Self.turtleWidth / ((bounds.width - Self.turtleWidth - Self.margin) * 0.97)
+        }
         steps.repeatCount = .infinity
         if !rolls { steps.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12) }
         layer.add(steps, forKey: "steps")
